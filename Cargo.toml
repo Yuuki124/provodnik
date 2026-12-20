@@ -1,6 +1,6 @@
 [package]
 name = "provodnik"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Проводник в стиле Windows 11 на Rust + egui"
 
