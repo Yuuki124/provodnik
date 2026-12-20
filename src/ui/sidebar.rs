@@ -1,0 +1,694 @@
+use std::path::PathBuf;
+
+use eframe::egui::{self, Context, Id, Response, Sense, Ui};
+use egui::{Align2, CornerRadius, FontId, Rect, RichText, Stroke};
+
+use crate::app::{Action, App};
+use crate::model::{DriveInfo, DriveKind, FileKind, QuickLink};
+use crate::theme::{self, Palette};
+use crate::ui::{drop_copy_modifiers, drop_highlight, icons, prepare_menu};
+
+impl App {
+    pub fn sidebar(&mut self, ctx: &Context) {
+        let p = theme::palette(self.mode, self.accent);
+        let frame = egui::Frame::NONE
+            .fill(p.panel)
+            .inner_margin(egui::Margin {
+                left: 10,
+                right: 10,
+                top: 12,
+                bottom: 10,
+            });
+        let quick = self.quick.clone();
+        let drives = self.drives.clone();
+        let current = self.tab().path.clone();
+        let is_network = self.tab().network;
+        let is_computer = self.tab().computer && !is_network;
+        let is_folder = !self.tab().computer;
+        let expanded = self.this_pc_expanded;
+        let networks_expanded = self.networks_expanded;
+        let loading = self.drives_loading;
+        let local_drives: Vec<DriveInfo> = drives
+            .iter()
+            .filter(|drive| drive.kind != DriveKind::Network)
+            .cloned()
+            .collect();
+        let network_drives: Vec<DriveInfo> = drives
+            .iter()
+            .filter(|drive| drive.kind == DriveKind::Network)
+            .cloned()
+            .collect();
+        let mut goto: Option<PathBuf> = None;
+        let mut new_tab: Option<PathBuf> = None;
+        let mut open_computer = false;
+        let mut open_computer_tab = false;
+        let mut open_network = false;
+        let mut open_network_tab = false;
+        let mut toggle_computer = false;
+        let mut open_dups = false;
+        let mut toggle_networks = false;
+        let mut blocked: Option<String> = None;
+        let mut actions: Vec<Action> = Vec::new();
+        let pinned_paths = self.pinned.clone();
+        let drag_paths: Option<Vec<PathBuf>> = self
+            .drag_payload
+            .as_ref()
+            .map(|payload| payload.paths.clone());
+
+        egui::SidePanel::left("mt-sidebar")
+            .resizable(true)
+            .default_width(232.0)
+            .width_range(196.0..=340.0)
+            .frame(frame)
+            .show(ctx, |ui| {
+                let max_height = (ui.available_height() - 46.0).max(96.0);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(max_height)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("БЫСТРЫЙ ДОСТУП").size(10.0).color(p.muted),
+                        );
+                        ui.add_space(4.0);
+                        for link in &quick {
+                            let is_file = link.path.is_file();
+                            let selected = is_folder && link.path == current;
+                            let resp = sidebar_item(ui, link, selected, &p);
+                            if resp.clicked() {
+                                if is_file {
+                                    actions.push(Action::Open(link.path.clone()));
+                                } else {
+                                    goto = Some(link.path.clone());
+                                }
+                            }
+                            if resp.middle_clicked() && !is_file {
+                                new_tab = Some(link.path.clone());
+                            }
+                            resp.context_menu(|ui| {
+                                prepare_menu(ui);
+                                if ui.button("Открыть").clicked() {
+                                    if is_file {
+                                        actions.push(Action::Open(link.path.clone()));
+                                    } else {
+                                        goto = Some(link.path.clone());
+                                    }
+                                    ui.close_menu();
+                                }
+                                if !is_file
+                                    && ui.button("Открыть в новой вкладке").clicked()
+                                {
+                                    new_tab = Some(link.path.clone());
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.button("Копировать путь").clicked() {
+                                    actions.push(Action::CopyPath(link.path.clone()));
+                                    ui.close_menu();
+                                }
+                                if ui.button("Свойства").clicked() {
+                                    actions.push(Action::Properties(link.path.clone()));
+                                    ui.close_menu();
+                                }
+                                if pinned_paths.contains(&link.path)
+                                    && ui
+                                        .button("Открепить от панели быстрого доступа")
+                                        .clicked()
+                                {
+                                    actions.push(Action::Unpin(link.path.clone()));
+                                    ui.close_menu();
+                                }
+                            });
+                            if let Some(paths) = &drag_paths {
+                                if !is_file
+                                    && link.path.is_dir()
+                                    && ui.rect_contains_pointer(resp.rect)
+                                {
+                                    drop_highlight(ui, resp.rect, p.accent);
+                                    if ui.input(|i| i.pointer.any_released()) {
+                                        let copy = drop_copy_modifiers(ui, paths, &link.path);
+                                        actions.push(Action::DropFiles {
+                                            paths: paths.clone(),
+                                            dest: link.path.clone(),
+                                            copy,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        let (computer_resp, chevron_clicked) =
+                            computer_node(ui, &p, is_computer, expanded);
+                        if chevron_clicked {
+                            toggle_computer = true;
+                        } else if computer_resp.clicked() {
+                            open_computer = true;
+                        }
+                        if computer_resp.middle_clicked() {
+                            open_computer_tab = true;
+                        }
+                        computer_resp.context_menu(|ui| {
+                            prepare_menu(ui);
+                            if ui.button("Открыть").clicked() {
+                                open_computer = true;
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui.button("Свойства").clicked() {
+                                actions.push(Action::ComputerProperties);
+                                ui.close_menu();
+                            }
+                            if ui.button("Обновить").clicked() {
+                                actions.push(Action::Refresh);
+                                ui.close_menu();
+                            }
+                        });
+
+                        if expanded {
+                            if local_drives.is_empty() {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(if loading {
+                                        "Поиск устройств…"
+                                    } else {
+                                        "Устройства не найдены"
+                                    })
+                                    .size(10.5)
+                                    .color(p.muted),
+                                );
+                            }
+                            for drive in &local_drives {
+                                let selected = is_folder && drive.path == current;
+                                let resp = drive_item(ui, drive, selected, &p);
+                                if resp.clicked() {
+                                    if drive.available {
+                                        goto = Some(drive.path.clone());
+                                    } else {
+                                        blocked = Some(drive.display_name());
+                                    }
+                                }
+                                if resp.middle_clicked() {
+                                    new_tab = Some(drive.path.clone());
+                                }
+                                resp.context_menu(|ui| {
+                                    prepare_menu(ui);
+                                    if ui
+                                        .add_enabled(
+                                            drive.available,
+                                            egui::Button::new("Открыть"),
+                                        )
+                                        .clicked()
+                                    {
+                                        goto = Some(drive.path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Открыть в новой вкладке").clicked() {
+                                        new_tab = Some(drive.path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui
+                                        .button("Закрепить на панели быстрого доступа")
+                                        .clicked()
+                                    {
+                                        actions.push(Action::Pin(drive.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Копировать путь").clicked() {
+                                        actions.push(Action::CopyPath(drive.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Свойства").clicked() {
+                                        actions.push(Action::Properties(drive.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Обновить").clicked() {
+                                        actions.push(Action::Refresh);
+                                        ui.close_menu();
+                                    }
+                                });
+                                if let Some(paths) = &drag_paths {
+                                    if drive.available && ui.rect_contains_pointer(resp.rect) {
+                                        drop_highlight(ui, resp.rect, p.accent);
+                                        if ui.input(|i| i.pointer.any_released()) {
+                                            let copy =
+                                                drop_copy_modifiers(ui, paths, &drive.path);
+                                            actions.push(Action::DropFiles {
+                                                paths: paths.clone(),
+                                                dest: drive.path.clone(),
+                                                copy,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        let (network_resp, network_chevron) =
+                            network_node(ui, &p, is_network, networks_expanded);
+                        if network_chevron {
+                            toggle_networks = true;
+                        } else if network_resp.clicked() {
+                            open_network = true;
+                        }
+                        if network_resp.middle_clicked() {
+                            open_network_tab = true;
+                        }
+                        network_resp.context_menu(|ui| {
+                            prepare_menu(ui);
+                            if ui.button("Открыть").clicked() {
+                                open_network = true;
+                                ui.close_menu();
+                            }
+                            if ui.button("Открыть в новой вкладке").clicked() {
+                                open_network_tab = true;
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui.button("Добавить сетевой ресурс…").clicked() {
+                                actions.push(Action::AddNetworkResource);
+                                ui.close_menu();
+                            }
+                            if ui.button("Обновить").clicked() {
+                                actions.push(Action::RefreshNetwork);
+                                ui.close_menu();
+                            }
+                        });
+                        if networks_expanded {
+                            if network_drives.is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new("Нет сетевых дисков")
+                                        .size(10.5)
+                                        .color(p.muted),
+                                );
+                            }
+                            for drive in &network_drives {
+                                let selected = is_folder && drive.path == current;
+                                let resp = drive_item(ui, drive, selected, &p);
+                                if resp.clicked() {
+                                    if drive.available {
+                                        goto = Some(drive.path.clone());
+                                    } else {
+                                        blocked = Some(drive.display_name());
+                                    }
+                                }
+                                if resp.middle_clicked() {
+                                    new_tab = Some(drive.path.clone());
+                                }
+                                resp.context_menu(|ui| {
+                                    prepare_menu(ui);
+                                    if ui
+                                        .add_enabled(
+                                            drive.available,
+                                            egui::Button::new("Открыть"),
+                                        )
+                                        .clicked()
+                                    {
+                                        goto = Some(drive.path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Открыть в новой вкладке").clicked() {
+                                        new_tab = Some(drive.path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Копировать путь").clicked() {
+                                        actions.push(Action::CopyPath(drive.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Свойства").clicked() {
+                                        actions.push(Action::Properties(drive.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Добавить сетевой ресурс…").clicked() {
+                                        actions.push(Action::AddNetworkResource);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Обновить").clicked() {
+                                        actions.push(Action::Refresh);
+                                        ui.close_menu();
+                                    }
+                                });
+                                if let Some(paths) = &drag_paths {
+                                    if drive.available && ui.rect_contains_pointer(resp.rect) {
+                                        drop_highlight(ui, resp.rect, p.accent);
+                                        if ui.input(|i| i.pointer.any_released()) {
+                                            let copy =
+                                                drop_copy_modifiers(ui, paths, &drive.path);
+                                            actions.push(Action::DropFiles {
+                                                paths: paths.clone(),
+                                                dest: drive.path.clone(),
+                                                copy,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.add_space(2.0);
+                    let resp = ui.add(
+                        egui::Button::new(RichText::new("Поиск дубликатов").size(12.0))
+                            .fill(p.card)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(egui::vec2(ui.available_width(), 28.0)),
+                    );
+                    if resp.clicked() {
+                        open_dups = true;
+                    }
+                });
+            });
+
+        if toggle_computer {
+            self.this_pc_expanded = !self.this_pc_expanded;
+        }
+        if toggle_networks {
+            self.networks_expanded = !self.networks_expanded;
+        }
+        if open_computer {
+            let hidden = self.show_hidden;
+            self.tab_mut().show_computer(hidden);
+        }
+        if open_network {
+            let hidden = self.show_hidden;
+            self.tab_mut().show_network(hidden);
+            self.refresh_drives();
+            self.refresh_network();
+        }
+        if open_network_tab {
+            self.add_network_tab();
+            self.refresh_drives();
+            self.refresh_network();
+        }
+        if let Some(path) = goto {
+            let hidden = self.show_hidden;
+            self.tab_mut().navigate(path, hidden);
+        }
+        if let Some(path) = new_tab {
+            self.add_tab(path);
+        }
+        if open_computer_tab {
+            self.add_computer_tab();
+        }
+        if open_dups {
+            self.open_duplicates();
+        }
+        for action in actions {
+            self.apply_action(ctx, action);
+        }
+        if let Some(name) = blocked {
+            self.toast_error(format!("{name}: диск недоступен"));
+        }
+    }
+}
+
+fn computer_node(ui: &mut Ui, p: &Palette, selected: bool, expanded: bool) -> (Response, bool) {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return (resp, false);
+    }
+    if selected {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.selection);
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                rect.min + egui::vec2(0.0, 7.0),
+                egui::vec2(3.0, rect.height() - 14.0),
+            ),
+            CornerRadius::same(2),
+            p.accent,
+        );
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover);
+    }
+
+    let toggle_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 12.0, rect.center().y),
+        egui::vec2(20.0, 22.0),
+    );
+    let toggle = ui.interact(toggle_rect, Id::new("mt-pc-toggle"), Sense::click());
+    if toggle.hovered() {
+        ui.painter()
+            .rect_filled(toggle_rect, CornerRadius::same(4), p.hover);
+    }
+    let color = if selected { p.accent_text } else { p.muted };
+    let center = toggle_rect.center();
+    if expanded {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x - 4.0, center.y - 1.5),
+                egui::pos2(center.x, center.y + 2.5),
+            ],
+            Stroke::new(1.3_f32, color),
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x, center.y + 2.5),
+                egui::pos2(center.x + 4.0, center.y - 1.5),
+            ],
+            Stroke::new(1.3_f32, color),
+        );
+    } else {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x - 1.5, center.y - 4.0),
+                egui::pos2(center.x + 2.5, center.y),
+            ],
+            Stroke::new(1.3_f32, color),
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x + 2.5, center.y),
+                egui::pos2(center.x - 1.5, center.y + 4.0),
+            ],
+            Stroke::new(1.3_f32, color),
+        );
+    }
+
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::vec2(17.0, 17.0),
+    );
+    icons::quick_icon(
+        ui.painter(),
+        icon_rect,
+        crate::model::QuickIcon::Computer,
+        if selected { p.accent_text } else { p.muted },
+        p,
+    );
+    ui.painter()
+        .with_clip_rect(Rect::from_min_max(
+            egui::pos2(rect.left() + 50.0, rect.top()),
+            egui::pos2(rect.right() - 8.0, rect.bottom()),
+        ))
+        .text(
+            egui::pos2(rect.left() + 50.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Этот компьютер",
+            FontId::proportional(12.5),
+            p.text,
+        );
+    (resp, toggle.clicked())
+}
+
+fn network_node(
+    ui: &mut Ui,
+    p: &Palette,
+    selected: bool,
+    expanded: bool,
+) -> (Response, bool) {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return (resp, false);
+    }
+    if selected {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.selection);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover);
+    }
+    let toggle_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 12.0, rect.center().y),
+        egui::vec2(20.0, 22.0),
+    );
+    let toggle = ui.interact(toggle_rect, Id::new("mt-net-toggle"), Sense::click());
+    if toggle.hovered() {
+        ui.painter()
+            .rect_filled(toggle_rect, CornerRadius::same(4), p.hover);
+    }
+    let center = toggle_rect.center();
+    if expanded {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x - 4.0, center.y - 1.5),
+                egui::pos2(center.x, center.y + 2.5),
+            ],
+            Stroke::new(1.3_f32, p.muted),
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x, center.y + 2.5),
+                egui::pos2(center.x + 4.0, center.y - 1.5),
+            ],
+            Stroke::new(1.3_f32, p.muted),
+        );
+    } else {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x - 1.5, center.y - 4.0),
+                egui::pos2(center.x + 2.5, center.y),
+            ],
+            Stroke::new(1.3_f32, p.muted),
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x + 2.5, center.y),
+                egui::pos2(center.x - 1.5, center.y + 4.0),
+            ],
+            Stroke::new(1.3_f32, p.muted),
+        );
+    }
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::vec2(17.0, 17.0),
+    );
+    icons::quick_icon(
+        ui.painter(),
+        icon_rect,
+        crate::model::QuickIcon::Computer,
+        p.muted,
+        p,
+    );
+    ui.painter()
+        .with_clip_rect(Rect::from_min_max(
+            egui::pos2(rect.left() + 50.0, rect.top()),
+            egui::pos2(rect.right() - 8.0, rect.bottom()),
+        ))
+        .text(
+            egui::pos2(rect.left() + 50.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Сеть",
+            FontId::proportional(12.5),
+            p.text,
+        );
+    (resp, toggle.clicked())
+}
+
+fn sidebar_item(ui: &mut Ui, link: &QuickLink, selected: bool, p: &Palette) -> Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 31.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    paint_row_bg(ui, rect, resp.hovered(), selected, p);
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    if link.path.is_file() {
+        let ext = link
+            .path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        icons::entry_icon(ui.painter(), icon_rect, FileKind::from_ext(&ext), p);
+    } else {
+        icons::quick_icon(
+            ui.painter(),
+            icon_rect,
+            link.icon,
+            if selected { p.accent_text } else { p.muted },
+            p,
+        );
+    }
+    let text_left = rect.left() + 38.0;
+    let text_clip = Rect::from_min_max(
+        egui::pos2(text_left, rect.top()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    ui.painter()
+        .with_clip_rect(text_clip)
+        .text(
+            egui::pos2(text_left, rect.center().y),
+            Align2::LEFT_CENTER,
+            fit_text(&link.label, (rect.width() - 46.0).max(20.0)),
+            FontId::proportional(12.5),
+            p.text,
+        );
+    resp
+}
+
+fn fit_text(text: &str, max_width: f32) -> String {
+    let max_chars = (max_width / 6.3).floor().max(4.0) as usize;
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn drive_item(ui: &mut Ui, drive: &DriveInfo, selected: bool, p: &Palette) -> Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 31.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    paint_row_bg(ui, rect, resp.hovered(), selected, p);
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 38.0, rect.center().y),
+        egui::vec2(17.0, 17.0),
+    );
+    icons::drive_icon(ui.painter(), icon_rect, drive.kind, drive.available, p);
+    let color = if drive.available { p.text } else { p.muted };
+    let text_left = rect.left() + 56.0;
+    let text_clip = Rect::from_min_max(
+        egui::pos2(text_left, rect.top()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    ui.painter()
+        .with_clip_rect(text_clip)
+        .text(
+            egui::pos2(text_left, rect.center().y),
+            Align2::LEFT_CENTER,
+            fit_text(&drive.display_name(), (rect.width() - 64.0).max(20.0)),
+            FontId::proportional(12.0),
+            color,
+        );
+    resp.on_hover_text(if drive.total > 0 {
+        format!(
+            "{}\nСвободно {} из {}",
+            drive.path.display(),
+            crate::fs::format_size(drive.free),
+            crate::fs::format_size(drive.total)
+        )
+    } else {
+        drive.path.display().to_string()
+    })
+}
+
+fn paint_row_bg(ui: &Ui, rect: Rect, hovered: bool, selected: bool, p: &Palette) {
+    if selected {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.selection);
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                rect.min + egui::vec2(0.0, 7.0),
+                egui::vec2(3.0, rect.height() - 14.0),
+            ),
+            CornerRadius::same(2),
+            p.accent,
+        );
+    } else if hovered {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover);
+    }
+}

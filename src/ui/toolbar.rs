@@ -1,0 +1,408 @@
+use std::path::PathBuf;
+use std::time::Instant;
+
+use eframe::egui::{self, Context, TextStyle};
+use egui::{CornerRadius, Margin, RichText, Stroke};
+
+use crate::app::{Action, App};
+use crate::model::{GroupKey, SortKey, ViewMode};
+use crate::theme::{self, ThemeMode};
+use crate::ui::{flat_button, nav_button};
+
+impl App {
+    pub fn toolbar(&mut self, ctx: &Context) {
+        let p = theme::palette(self.mode, self.accent);
+        let frame = egui::Frame::NONE
+            .fill(p.panel)
+            .inner_margin(Margin {
+                left: 12,
+                right: 12,
+                top: 5,
+                bottom: 6,
+            });
+        let mut nav_error: Option<String> = None;
+        let mut refresh_drives = false;
+        let mut refresh_network = false;
+        let hidden = self.show_hidden;
+        let unavailable_drives: Vec<PathBuf> = self
+            .drives
+            .iter()
+            .filter(|drive| !drive.available)
+            .map(|drive| drive.path.clone())
+            .collect();
+
+        egui::TopBottomPanel::top("mt-toolbar")
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let tab = &mut self.tabs[self.active];
+                    if nav_button(ui, "←", tab.can_back()).clicked() {
+                        tab.back(hidden);
+                    }
+                    if nav_button(ui, "→", tab.can_forward()).clicked() {
+                        tab.forward(hidden);
+                    }
+                    if nav_button(ui, "↑", !tab.computer && tab.path.parent().is_some()).clicked()
+                    {
+                        tab.up(hidden);
+                    }
+                    if nav_button(ui, "↻", true).clicked() {
+                        if tab.network {
+                            refresh_drives = true;
+                            refresh_network = true;
+                        } else if tab.computer {
+                            refresh_drives = true;
+                        } else {
+                            tab.reload(hidden);
+                        }
+                    }
+
+                    ui.add_space(2.0);
+                    let total = ui.available_width();
+                    let search_w = 230.0;
+                    let addr_w = (total - search_w - 142.0).max(150.0);
+
+                    let address_resp = ui.add_sized(
+                        [addr_w, 28.0],
+                        egui::TextEdit::singleline(&mut tab.address)
+                            .hint_text("Путь")
+                            .font(TextStyle::Body)
+                            .margin(Margin::symmetric(8, 4)),
+                    );
+                    if self.focus_address {
+                        address_resp.request_focus();
+                        self.focus_address = false;
+                    }
+                    if address_resp.has_focus() {
+                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let raw = tab.address.trim().trim_matches('"').to_string();
+                            let path = PathBuf::from(&raw);
+                            let current_label = if tab.network {
+                                "Сеть"
+                            } else if tab.computer {
+                                "Этот компьютер"
+                            } else {
+                                ""
+                            };
+                            if !current_label.is_empty() && raw == current_label {
+                            } else if unavailable_drives.iter().any(|drive| drive == &path) {
+                                nav_error = Some(format!("Диск недоступен: {}", tab.address));
+                            } else if path.exists() {
+                                let hidden = self.show_hidden;
+                                tab.navigate(path, hidden);
+                            } else {
+                                nav_error = Some(format!("Путь не найден: {}", tab.address));
+                            }
+                            address_resp.surrender_focus();
+                        }
+                    } else {
+                        let current = if tab.network {
+                            "Сеть".to_string()
+                        } else if tab.computer {
+                            "Этот компьютер".to_string()
+                        } else {
+                            tab.path.display().to_string()
+                        };
+                        if tab.address != current {
+                            tab.address = current;
+                        }
+                    }
+
+                    ui.add_space(2.0);
+                    let search_resp = ui.add_sized(
+                        [search_w, 28.0],
+                        egui::TextEdit::singleline(&mut tab.filter)
+                            .hint_text("Поиск")
+                            .font(TextStyle::Body)
+                            .margin(Margin::symmetric(8, 4)),
+                    );
+                    if search_resp.changed() {
+                        tab.results = None;
+                        tab.search_job = None;
+                        tab.last_search_start = Instant::now();
+                        tab.refresh_list(hidden);
+                    }
+                    if !tab.filter.is_empty() {
+                        let clear = ui.add(
+                            egui::Button::new(RichText::new("×").size(15.0))
+                                .frame(false)
+                                .min_size(egui::vec2(18.0, 20.0)),
+                        );
+                        if clear.on_hover_text("Очистить").clicked() {
+                            tab.clear_search(hidden);
+                        }
+                    }
+                    let recursive = ui.add_enabled(
+                        !tab.computer,
+                        egui::Button::new(
+                            RichText::new("В подпапках")
+                                .size(11.5)
+                                .color(if tab.recursive { p.on_accent } else { p.muted }),
+                        )
+                        .fill(if tab.recursive { p.accent } else { p.card })
+                        .stroke(if tab.recursive {
+                            Stroke::NONE
+                        } else {
+                            Stroke::new(1.0_f32, p.border)
+                        })
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(egui::vec2(74.0, 24.0)),
+                    );
+                    if recursive.clicked() {
+                        tab.recursive = !tab.recursive;
+                        tab.results = None;
+                        tab.search_job = None;
+                        tab.last_search_start = Instant::now();
+                        tab.refresh_list(hidden);
+                    }
+                    if tab.search_job.is_some() {
+                        ui.spinner();
+                    }
+                });
+            });
+
+        if let Some(error) = nav_error {
+            self.toast_error(error);
+        }
+        if refresh_drives {
+            self.refresh_drives();
+        }
+        if refresh_network {
+            self.refresh_network();
+        }
+    }
+
+    pub fn command_bar(&mut self, ctx: &Context) {
+        let p = theme::palette(self.mode, self.accent);
+        let frame = egui::Frame::NONE
+            .fill(p.card)
+            .inner_margin(Margin {
+                left: 12,
+                right: 12,
+                top: 4,
+                bottom: 4,
+            })
+            .stroke(Stroke::new(1.0_f32, p.border));
+
+        let mut pending: Vec<Action> = Vec::new();
+        let mut theme_change: Option<ThemeMode> = None;
+        let mut accent_change: Option<usize> = None;
+        let mut hidden_changed = false;
+        let mut preview_toggle = false;
+        let mut open_dups = false;
+        let mut new_view = self.tabs[self.active].view;
+        let mut new_sort = self.tabs[self.active].sort;
+        let mut new_asc = self.tabs[self.active].asc;
+        let mut new_group = self.tabs[self.active].group;
+        let mut new_hidden = self.show_hidden;
+        let mode = self.mode;
+        let active_accent = self.accent_index;
+        let show_preview = self.show_preview;
+        let has_clipboard = self.clipboard.is_some();
+
+        let tab = &self.tabs[self.active];
+        let selection = tab.selected_paths();
+        let has_selection = !selection.is_empty();
+        let single_file = selection.len() == 1;
+        let copy_target = tab.path.clone();
+        let tab_view = tab.view;
+        let tab_sort = tab.sort;
+        let tab_asc = tab.asc;
+        let tab_group = tab.group;
+        let is_computer = tab.computer;
+
+        egui::TopBottomPanel::top("mt-commands")
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_enabled_ui(!is_computer, |ui| {
+                        ui.menu_button(RichText::new("Создать").size(13.0), |ui| {
+                            if ui.button("Папку").clicked() {
+                                pending.push(Action::NewFolder);
+                                ui.close_menu();
+                            }
+                            if ui.button("Текстовый документ").clicked() {
+                                pending.push(Action::NewFile);
+                                ui.close_menu();
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    if flat_button(ui, "Копировать", has_selection && !is_computer).clicked() {
+                        pending.push(Action::Copy(selection.clone()));
+                    }
+                    if flat_button(ui, "Вырезать", has_selection && !is_computer).clicked() {
+                        pending.push(Action::Cut(selection.clone()));
+                    }
+                    if flat_button(ui, "Вставить", has_clipboard && !is_computer).clicked() {
+                        pending.push(Action::Paste(copy_target.clone()));
+                    }
+                    if flat_button(ui, "Переименовать", single_file && !is_computer).clicked() {
+                        pending.push(Action::Rename(selection[0].clone()));
+                    }
+                    if flat_button(ui, "Удалить", has_selection && !is_computer).clicked() {
+                        pending.push(Action::Delete(selection.clone()));
+                    }
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    if flat_button(ui, "Дубликаты", true).clicked() {
+                        open_dups = true;
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if flat_button(
+                            ui,
+                            if show_preview {
+                                "Скрыть просмотр"
+                            } else {
+                                "Просмотр"
+                            },
+                            true,
+                        )
+                        .clicked()
+                        {
+                            preview_toggle = true;
+                        }
+
+                        ui.menu_button(RichText::new("Вид").size(13.0), |ui| {
+                            for view in ViewMode::ALL {
+                                if ui
+                                    .selectable_label(tab_view == view, view.label())
+                                    .clicked()
+                                {
+                                    new_view = view;
+                                    ui.close_menu();
+                                }
+                            }
+                            ui.separator();
+                            ui.menu_button("Сортировка", |ui| {
+                                for key in SortKey::ALL {
+                                    if ui
+                                        .selectable_label(tab_sort == key, key.label())
+                                        .clicked()
+                                    {
+                                        new_sort = key;
+                                        ui.close_menu();
+                                    }
+                                }
+                                ui.separator();
+                                if ui
+                                    .selectable_label(tab_asc, "По возрастанию")
+                                    .clicked()
+                                {
+                                    new_asc = true;
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .selectable_label(!tab_asc, "По убыванию")
+                                    .clicked()
+                                {
+                                    new_asc = false;
+                                    ui.close_menu();
+                                }
+                            });
+                            ui.menu_button("Группировка", |ui| {
+                                for key in GroupKey::ALL {
+                                    if ui
+                                        .selectable_label(tab_group == key, key.label())
+                                        .clicked()
+                                    {
+                                        new_group = key;
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                            ui.separator();
+                            if ui.checkbox(&mut new_hidden, "Скрытые файлы").changed() {
+                                hidden_changed = true;
+                            }
+                        });
+
+                        ui.menu_button(RichText::new("Тема").size(13.0), |ui| {
+                            if ui
+                                .selectable_label(mode == ThemeMode::Dark, "Тёмная")
+                                .clicked()
+                            {
+                                theme_change = Some(ThemeMode::Dark);
+                                ui.close_menu();
+                            }
+                            if ui
+                                .selectable_label(mode == ThemeMode::Light, "Светлая")
+                                .clicked()
+                            {
+                                theme_change = Some(ThemeMode::Light);
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            ui.label(RichText::new("Акцент").size(11.0).color(p.muted));
+                            ui.horizontal(|ui| {
+                                for (index, (name, color)) in
+                                    theme::ACCENTS.iter().enumerate()
+                                {
+                                    let response =
+                                        theme::paint_swatch(ui, *color, active_accent == index);
+                                    if response.on_hover_text(*name).clicked() {
+                                        accent_change = Some(index);
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        });
+
+                        if flat_button(ui, "Свойства", single_file).clicked() {
+                            pending.push(Action::Properties(selection[0].clone()));
+                        }
+                    });
+                });
+            });
+
+        if hidden_changed {
+            self.show_hidden = new_hidden;
+            self.refresh_all();
+        }
+        let active = self.active;
+        let mut needs_refresh = false;
+        {
+            let tab = &mut self.tabs[active];
+            if tab.view != new_view {
+                tab.view = new_view;
+            }
+            if tab.sort != new_sort {
+                tab.sort = new_sort;
+                needs_refresh = true;
+            }
+            if tab.asc != new_asc {
+                tab.asc = new_asc;
+                needs_refresh = true;
+            }
+            if tab.group != new_group {
+                tab.group = new_group;
+                needs_refresh = true;
+            }
+        }
+        if needs_refresh {
+            let hidden = self.show_hidden;
+            self.tabs[active].refresh_list(hidden);
+        }
+        if preview_toggle {
+            self.show_preview = !self.show_preview;
+        }
+        if open_dups {
+            self.open_duplicates();
+        }
+        if let Some(mode) = theme_change {
+            self.set_theme(ctx, mode);
+        }
+        if let Some(index) = accent_change {
+            self.set_accent(ctx, index);
+        }
+        for action in pending {
+            self.apply_action(ctx, action);
+        }
+    }
+}
