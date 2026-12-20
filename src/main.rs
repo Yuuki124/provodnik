@@ -20,6 +20,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1180.0, 740.0])
             .with_min_inner_size([940.0, 580.0])
             .with_title("Проводник")
+            .with_decorations(false)
             .with_icon(Arc::new(folder_icon())),
         ..Default::default()
     };

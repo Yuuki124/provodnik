@@ -552,9 +552,17 @@ impl App {
         let start_path = std::env::args()
             .nth(1)
             .map(PathBuf::from)
-            .filter(|path| path.is_dir())
-            .unwrap_or_else(|| home.clone());
-        let tabs = vec![Tab::new(1, start_path.clone(), false)];
+            .filter(|path| path.is_dir());
+        let (tabs, dup_root) = if let Some(path) = start_path {
+            (vec![Tab::new(1, path.clone(), false)], path)
+        } else {
+            let mut tab = Tab::new(1, home.clone(), false);
+            tab.show_computer(false);
+            tab.history.clear();
+            tab.history.push((home.clone(), true, false));
+            tab.hist_pos = 0;
+            (vec![tab], home.clone())
+        };
         let hwnd = cc.window_handle().ok().and_then(|handle| match handle.as_raw() {
             RawWindowHandle::Win32(window) => Some(window.hwnd.get()),
             _ => None,
@@ -611,7 +619,7 @@ impl App {
                 key: None,
                 data: PreviewData::Empty,
             },
-            dup: DupState::new(start_path),
+            dup: DupState::new(dup_root),
             tab_rects: Vec::new(),
             drag_tab: None,
             focus_address: false,
@@ -1778,6 +1786,70 @@ impl App {
         }
     }
 
+    fn handle_resize_edges(&mut self, ctx: &Context) {
+        let (maximized, fullscreen) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.maximized.unwrap_or(false),
+                viewport.fullscreen.unwrap_or(false),
+            )
+        });
+        if maximized || fullscreen {
+            return;
+        }
+        let Some(pos) = ctx.pointer_hover_pos() else {
+            return;
+        };
+        let rect = ctx.screen_rect();
+        let edge = 4.0;
+        let left = pos.x <= rect.left() + edge;
+        let right = pos.x >= rect.right() - edge;
+        let top = pos.y <= rect.top() + edge;
+        let bottom = pos.y >= rect.bottom() - edge;
+        if !left && !right && !top && !bottom {
+            return;
+        }
+        let (direction, cursor) = match (left, right, top, bottom) {
+            (true, _, true, _) => (
+                egui::viewport::ResizeDirection::NorthWest,
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (_, true, true, _) => (
+                egui::viewport::ResizeDirection::NorthEast,
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (true, _, _, true) => (
+                egui::viewport::ResizeDirection::SouthWest,
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (_, true, _, true) => (
+                egui::viewport::ResizeDirection::SouthEast,
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (true, _, _, _) => (
+                egui::viewport::ResizeDirection::West,
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (_, true, _, _) => (
+                egui::viewport::ResizeDirection::East,
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (_, _, true, _) => (
+                egui::viewport::ResizeDirection::North,
+                egui::CursorIcon::ResizeVertical,
+            ),
+            (_, _, _, true) => (
+                egui::viewport::ResizeDirection::South,
+                egui::CursorIcon::ResizeVertical,
+            ),
+            _ => return,
+        };
+        ctx.set_cursor_icon(cursor);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
         if ctx.wants_keyboard_input() {
             return;
@@ -2208,6 +2280,7 @@ impl eframe::App for App {
         self.handle_native_drag(ctx);
         self.dialogs(ctx);
         self.toast_ui(ctx);
+        self.handle_resize_edges(ctx);
 
         if self.drag_payload.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
