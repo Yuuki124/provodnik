@@ -40,7 +40,9 @@ impl App {
 
     fn queue_paths_to_phone(&mut self, paths: Vec<PathBuf>, device_id: Option<String>) {
         match self.phone.queue_files(&paths, device_id.as_deref()) {
-            Ok(count) => self.toast(format!("Файлы подготовлены к отправке на телефон: {count}")),
+            Ok(count) => self.toast(format!(
+                "Файлы добавлены в очередь отправки: {count}. Они отправятся, когда устройство будет на связи"
+            )),
             Err(err) => self.toast_error(err),
         }
     }
@@ -50,6 +52,8 @@ impl App {
         let snapshot = self.phone.snapshot();
         let mut close = false;
         let mut pick_for: Option<String> = None;
+        let mut pick_any = false;
+        let mut remove_item: Option<u64> = None;
         let mut clear_outbox = false;
         let mut open_receive = false;
         let mut copy_link = false;
@@ -192,11 +196,9 @@ impl App {
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add_enabled(
-                                    device.online,
-                                    egui::Button::new(
-                                        RichText::new("Отправить файлы…").size(11.0),
-                                    ),
+                                .button(RichText::new("Отправить файлы…").size(11.0))
+                                .on_hover_text(
+                                    "Файлы встанут в очередь и отправятся, когда устройство появится в сети",
                                 )
                                 .clicked()
                             {
@@ -221,16 +223,92 @@ impl App {
                 open_receive = true;
             }
         });
-        if snapshot.pending > 0 {
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Очередь отправки на телефон")
+                    .size(14.0)
+                    .strong()
+                    .color(p.text),
+            );
+            ui.label(
+                RichText::new(format!("· {}", snapshot.pending))
+                    .size(12.0)
+                    .color(p.muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(RichText::new("Выбрать файлы…").size(11.0))
+                    .on_hover_text(
+                        "Можно добавлять файлы без подключённого телефона — они отправятся при подключении",
+                    )
+                    .clicked()
+                {
+                    pick_any = true;
+                }
+            });
+        });
+        if snapshot.queued.is_empty() {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "Очередь пуста. Файлы можно добавить сейчас, даже если телефон не в сети: они сохранятся и отправятся при подключении.",
+                )
+                .size(11.0)
+                .color(p.muted),
+            );
+        } else {
             ui.add_space(4.0);
+            for item in &snapshot.queued {
+                let frame = egui::Frame::NONE
+                    .fill(p.input)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(7));
+                frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(&item.name).size(12.0).strong().color(p.text),
+                            );
+                            let target = if item.target_online {
+                                format!(
+                                    "{} · {} · устройство в сети",
+                                    crate::fs::format_size(item.size),
+                                    item.target
+                                )
+                            } else {
+                                format!(
+                                    "{} · {} · ждёт подключения",
+                                    crate::fs::format_size(item.size),
+                                    item.target
+                                )
+                            };
+                            ui.label(RichText::new(target).size(10.5).color(p.muted));
+                        });
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .button(RichText::new("Убрать").size(10.5))
+                                    .clicked()
+                                {
+                                    remove_item = Some(item.id);
+                                }
+                            },
+                        );
+                    });
+                });
+                ui.add_space(3.0);
+            }
+            ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "Ожидают скачивания на телефоне: {}",
-                        snapshot.pending
-                    ))
-                    .size(11.5)
-                    .color(p.accent_text),
+                    RichText::new(
+                        "Файлы из очереди отдаются автоматически, когда устройство подключается и запрашивает входящие.",
+                    )
+                    .size(10.5)
+                    .color(p.muted),
                 );
                 if ui.button(RichText::new("Очистить").size(11.0)).clicked() {
                     clear_outbox = true;
@@ -275,6 +353,11 @@ impl App {
             let _ = std::fs::create_dir_all(&dir);
             self.apply_action(&ctx, Action::OpenNewTab(dir));
         }
+        if let Some(id) = remove_item {
+            if self.phone.remove_outbox_item(id) {
+                self.toast("Файл убран из очереди");
+            }
+        }
         if clear_outbox {
             self.phone.clear_outbox();
             self.toast("Очередь отправки очищена");
@@ -285,6 +368,14 @@ impl App {
                 .pick_files()
             {
                 self.queue_paths_to_phone(paths, Some(device_id));
+            }
+        }
+        if pick_any {
+            if let Some(paths) = rfd::FileDialog::new()
+                .set_directory(&self.phone.receive_dir)
+                .pick_files()
+            {
+                self.queue_paths_to_phone(paths, None);
             }
         }
         if close {

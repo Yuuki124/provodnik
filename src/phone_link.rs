@@ -6,12 +6,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tiny_http::{Header, Request, Response, Server, StatusCode};
 
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(12);
 const DISCOVERY_PORT: u16 = 38474;
 const PHONE_APP_HTML: &str = include_str!("phone_app.html");
+/// Особый адресат: файл из очереди может забрать любое подключившееся устройство.
+const ANY_DEVICE: &str = "*";
 
 struct DeviceRecord {
     id: String,
@@ -20,13 +23,34 @@ struct DeviceRecord {
     last_seen: Instant,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct OutboxItem {
     id: u64,
     device_id: String,
     path: PathBuf,
     name: String,
     size: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedOutbox {
+    #[serde(default = "default_next_outbox_id")]
+    next_id: u64,
+    #[serde(default)]
+    items: Vec<OutboxItem>,
+}
+
+impl Default for PersistedOutbox {
+    fn default() -> Self {
+        Self {
+            next_id: default_next_outbox_id(),
+            items: Vec::new(),
+        }
+    }
+}
+
+fn default_next_outbox_id() -> u64 {
+    1
 }
 
 struct TransferEvent {
@@ -56,6 +80,14 @@ impl PhoneShared {
             self.log.pop_front();
         }
     }
+
+    fn persist_outbox(&self) {
+        let store = PersistedOutbox {
+            next_id: self.next_outbox_id,
+            items: self.outbox.clone(),
+        };
+        save_outbox(&store);
+    }
 }
 
 #[derive(Clone)]
@@ -68,6 +100,15 @@ pub struct PhoneDeviceView {
 }
 
 #[derive(Clone)]
+pub struct PhoneOutboxView {
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    pub target: String,
+    pub target_online: bool,
+}
+
+#[derive(Clone)]
 pub struct PhoneLogView {
     pub ago_secs: u64,
     pub text: String,
@@ -77,6 +118,7 @@ pub struct PhoneLogView {
 pub struct PhoneSnapshot {
     pub devices: Vec<PhoneDeviceView>,
     pub pending: usize,
+    pub queued: Vec<PhoneOutboxView>,
     pub log: Vec<PhoneLogView>,
 }
 
@@ -97,15 +139,16 @@ pub struct PhoneState {
 impl PhoneState {
     pub fn start(receive_dir: PathBuf, ctx: &egui::Context) -> Self {
         let _ = std::fs::create_dir_all(&receive_dir);
-        let token = make_token();
+        let token = load_or_make_token();
         let pc_name = pc_name();
+        let restored = load_outbox();
         let shared = Arc::new(Mutex::new(PhoneShared {
             token: token.clone(),
             pc_name: pc_name.clone(),
             receive_dir: receive_dir.clone(),
             devices: HashMap::new(),
-            outbox: Vec::new(),
-            next_outbox_id: 1,
+            outbox: restored.items,
+            next_outbox_id: restored.next_id,
             log: VecDeque::new(),
         }));
 
@@ -195,9 +238,37 @@ impl PhoneState {
                 error: event.error,
             })
             .collect();
+        let any_online = shared
+            .devices
+            .values()
+            .any(|device| device.last_seen.elapsed() <= ONLINE_TIMEOUT);
+        let queued = shared
+            .outbox
+            .iter()
+            .map(|item| {
+                let (target, target_online) = if item.device_id == ANY_DEVICE {
+                    ("Любое устройство".to_string(), any_online)
+                } else if let Some(device) = shared.devices.get(&item.device_id) {
+                    (
+                        device.name.clone(),
+                        device.last_seen.elapsed() <= ONLINE_TIMEOUT,
+                    )
+                } else {
+                    ("Неизвестное устройство".to_string(), false)
+                };
+                PhoneOutboxView {
+                    id: item.id,
+                    name: item.name.clone(),
+                    size: item.size,
+                    target,
+                    target_online,
+                }
+            })
+            .collect();
         PhoneSnapshot {
             devices,
             pending: shared.outbox.len(),
+            queued,
             log,
         }
     }
@@ -210,6 +281,9 @@ impl PhoneState {
             .collect()
     }
 
+    /// Добавляет файлы в очередь на отправку. Файлы принимаются даже без
+    /// подключённого устройства: они сохраняются на диск и отдаются телефону,
+    /// как только тот появится в сети.
     pub fn queue_files(
         &self,
         paths: &[PathBuf],
@@ -218,18 +292,24 @@ impl PhoneState {
         let mut shared = self.shared.lock().unwrap();
         let targets: Vec<String> = match device_id {
             Some(id) => vec![id.to_string()],
-            None => shared
-                .devices
-                .values()
-                .filter(|device| device.last_seen.elapsed() <= ONLINE_TIMEOUT)
-                .map(|device| device.id.clone())
-                .collect(),
+            None => {
+                let mut known: Vec<String> = shared
+                    .devices
+                    .values()
+                    .map(|device| device.id.clone())
+                    .collect();
+                if known.is_empty() {
+                    known.push(ANY_DEVICE.to_string());
+                }
+                known
+            }
         };
-        if targets.is_empty() {
-            return Err(
-                "Нет подключённого телефона. Откройте ссылку на телефоне в той же сети".into(),
-            );
-        }
+        let any_online = targets.iter().any(|target| {
+            shared
+                .devices
+                .get(target)
+                .is_some_and(|device| device.last_seen.elapsed() <= ONLINE_TIMEOUT)
+        });
         let mut queued = 0usize;
         let mut skipped = 0usize;
         for path in paths {
@@ -258,13 +338,20 @@ impl PhoneState {
                 });
                 queued += 1;
             }
-            shared.push_log(
-                format!(
-                    "Подготовлено к отправке: {name} ({})",
-                    crate::fs::format_size(metadata.len())
-                ),
-                false,
-            );
+            let size_text = crate::fs::format_size(metadata.len());
+            if any_online {
+                shared.push_log(
+                    format!("Подготовлено к отправке: {name} ({size_text})"),
+                    false,
+                );
+            } else {
+                shared.push_log(
+                    format!(
+                        "В очереди до подключения: {name} ({size_text}) — отправится, когда устройство появится в сети"
+                    ),
+                    false,
+                );
+            }
         }
         if queued == 0 {
             return Err(if skipped > 0 {
@@ -273,7 +360,19 @@ impl PhoneState {
                 "Нет файлов для отправки".into()
             });
         }
+        shared.persist_outbox();
         Ok(queued)
+    }
+
+    pub fn remove_outbox_item(&self, id: u64) -> bool {
+        let mut shared = self.shared.lock().unwrap();
+        let Some(position) = shared.outbox.iter().position(|item| item.id == id) else {
+            return false;
+        };
+        let item = shared.outbox.remove(position);
+        shared.push_log(format!("Убрано из очереди: {}", item.name), false);
+        shared.persist_outbox();
+        true
     }
 
     pub fn clear_outbox(&self) -> usize {
@@ -282,8 +381,95 @@ impl PhoneState {
         shared.outbox.clear();
         if removed > 0 {
             shared.push_log(format!("Очередь отправки очищена ({removed})"), false);
+            shared.persist_outbox();
         }
         removed
+    }
+}
+
+fn state_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("provodnik"))
+}
+
+fn outbox_store() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("phone_outbox.json"))
+}
+
+fn token_store() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("phone_token.txt"))
+}
+
+/// Код подключения сохраняется между запусками, чтобы уже связанный телефон
+/// мог автоматически дослать файлы из очереди после перезапуска Проводника.
+fn load_or_make_token() -> String {
+    if let Some(path) = token_store() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let saved = text.trim();
+            if (6..=32).contains(&saved.len())
+                && saved.chars().all(|ch| ch.is_ascii_alphanumeric())
+            {
+                return saved.to_string();
+            }
+        }
+    }
+    let token = make_token();
+    if let Some(path) = token_store() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, &token);
+    }
+    token
+}
+
+fn load_outbox() -> PersistedOutbox {
+    let Some(store) = outbox_store() else {
+        return PersistedOutbox::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&store) else {
+        return PersistedOutbox::default();
+    };
+    let Ok(parsed) = serde_json::from_str::<PersistedOutbox>(&text) else {
+        return PersistedOutbox::default();
+    };
+    let mut restored = PersistedOutbox {
+        next_id: parsed.next_id.max(1),
+        items: Vec::new(),
+    };
+    for mut item in parsed.items {
+        if item.id >= restored.next_id {
+            restored.next_id = item.id + 1;
+        }
+        // Файл могли удалить или перенести, пока Проводник был закрыт.
+        let Ok(metadata) = std::fs::metadata(&item.path) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        item.size = metadata.len();
+        if item.device_id.is_empty() {
+            item.device_id = ANY_DEVICE.to_string();
+        }
+        restored.items.push(item);
+    }
+    restored
+}
+
+fn save_outbox(store: &PersistedOutbox) {
+    let Some(path) = outbox_store() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(parent);
+    let Ok(text) = serde_json::to_string_pretty(store) else {
+        return;
+    };
+    let temp = path.with_extension("json.tmp");
+    if std::fs::write(&temp, text).is_ok() {
+        let _ = std::fs::rename(&temp, &path);
     }
 }
 
@@ -504,6 +690,11 @@ fn handle_hello(
         } else {
             remote_ip
         };
+        let pending_for_device = shared
+            .outbox
+            .iter()
+            .filter(|item| item.device_id == id || item.device_id == ANY_DEVICE)
+            .count();
         shared.devices.insert(
             id.clone(),
             DeviceRecord {
@@ -514,7 +705,16 @@ fn handle_hello(
             },
         );
         if !was_online {
-            shared.push_log(format!("Телефон подключён: {name} ({ip})"), false);
+            if pending_for_device > 0 {
+                shared.push_log(
+                    format!(
+                        "Устройство в сети: {name} ({ip}) — ожидает файлов: {pending_for_device}"
+                    ),
+                    false,
+                );
+            } else {
+                shared.push_log(format!("Телефон подключён: {name} ({ip})"), false);
+            }
         }
         let roots = root_list(&shared.receive_dir);
         json!({
@@ -734,7 +934,7 @@ fn handle_inbox(
     let mut items: Vec<&OutboxItem> = shared
         .outbox
         .iter()
-        .filter(|item| item.device_id == device)
+        .filter(|item| item.device_id == device || item.device_id == ANY_DEVICE)
         .collect();
     items.sort_by_key(|item| item.id);
     let payload_items: Vec<Value> = items
@@ -759,12 +959,14 @@ fn handle_outbox_file(
         .map(|value| value.trim().to_string())
         .unwrap_or_default();
     let item = {
-        let mut shared = shared.lock().unwrap();
-        let position = shared
+        let shared = shared.lock().unwrap();
+        shared
             .outbox
             .iter()
-            .position(|item| item.id == id && item.device_id == device);
-        position.map(|position| shared.outbox.remove(position))
+            .find(|item| {
+                item.id == id && (item.device_id == device || item.device_id == ANY_DEVICE)
+            })
+            .cloned()
     };
     let Some(item) = item else {
         respond_json(
@@ -778,10 +980,12 @@ fn handle_outbox_file(
         Ok(file) => file,
         Err(err) => {
             if let Ok(mut shared) = shared.lock() {
+                shared.outbox.retain(|queued| queued.id != item.id);
                 shared.push_log(
                     format!("Не удалось отправить {}: {err}", item.name),
                     true,
                 );
+                shared.persist_outbox();
             }
             respond_json(
                 request,
@@ -792,7 +996,9 @@ fn handle_outbox_file(
         }
     };
     if let Ok(mut shared) = shared.lock() {
+        shared.outbox.retain(|queued| queued.id != item.id);
         shared.push_log(format!("Отправлено на телефон: {}", item.name), false);
+        shared.persist_outbox();
     }
     respond_file(request, file, &item.name);
 }
@@ -927,4 +1133,139 @@ fn file_name_of(path: &Path) -> String {
         .map(|value| value.to_string_lossy().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "file.bin".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    fn http_get(port: u16, path: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response);
+        let status = response
+            .split_whitespace()
+            .nth(1)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        (status, response)
+    }
+
+    fn port_of(base_url: &str) -> u16 {
+        let rest = base_url.trim_start_matches("http://");
+        let host_port = rest.split('/').next().unwrap_or(rest);
+        host_port
+            .rsplit(':')
+            .next()
+            .and_then(|value| value.parse().ok())
+            .unwrap()
+    }
+
+    #[test]
+    fn offline_queue_persists_and_delivers_on_reconnect() {
+        let root = std::env::temp_dir().join(format!("provodnik-qtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let appdata = root.join("appdata");
+        let receive_dir = root.join("receive");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&receive_dir).unwrap();
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let previous_appdata = std::env::var_os("APPDATA");
+        std::env::set_var("APPDATA", &appdata);
+
+        let src = src_dir.join("отчёт.txt");
+        std::fs::write(&src, b"hello offline").unwrap();
+
+        let ctx = egui::Context::default();
+        let state = PhoneState::start(receive_dir.clone(), &ctx);
+        assert!(state.error.is_none());
+
+        // Файл ставится в очередь, хотя ни одного устройства в сети нет.
+        let queued = state.queue_files(&[src.clone()], None).unwrap();
+        assert_eq!(queued, 1);
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.pending, 1);
+        assert_eq!(snapshot.queued[0].target, "Любое устройство");
+        assert!(appdata.join("provodnik").join("phone_outbox.json").is_file());
+        let token = state.token.clone();
+        drop(state);
+
+        // Перезапуск Проводника: очередь и код подключения восстановлены с диска.
+        let state = PhoneState::start(receive_dir.clone(), &ctx);
+        assert_eq!(state.token, token);
+        assert_eq!(state.snapshot().pending, 1);
+        let port = port_of(&state.base_url);
+
+        // Устройство появилось в сети и видит файл во входящих.
+        let (status, _) = http_get(port, &format!("/api/hello?token={token}&id=dev-1&name=Phone"));
+        assert_eq!(status, 200);
+        let (status, body) = http_get(
+            port,
+            &format!("/api/inbox?token={token}&device=dev-1"),
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains("отчёт.txt"), "inbox body: {body}");
+        let id = state.snapshot().queued[0].id;
+
+        // Скачивание отдаёт содержимое и убирает файл из очереди (в том числе на диске).
+        let (status, body) = http_get(
+            port,
+            &format!("/api/outbox/file?token={token}&id={id}&device=dev-1"),
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains("hello offline"));
+        assert_eq!(state.snapshot().pending, 0);
+        let saved = std::fs::read_to_string(appdata.join("provodnik").join("phone_outbox.json")).unwrap();
+        assert!(!saved.contains("отчёт.txt"));
+
+        // Файл, адресованный конкретному устройству, ждёт именно его.
+        let src2 = src_dir.join("second.bin");
+        std::fs::write(&src2, b"second").unwrap();
+        state.queue_files(&[src2], Some("slow-phone")).unwrap();
+        assert_eq!(state.snapshot().pending, 1);
+        let (status, body) = http_get(
+            port,
+            &format!("/api/inbox?token={token}&device=dev-1"),
+        );
+        assert_eq!(status, 200);
+        assert!(!body.contains("second.bin"));
+        let (status, body) = http_get(
+            port,
+            &format!("/api/inbox?token={token}&device=slow-phone"),
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains("second.bin"));
+
+        // Загрузка с телефона на ПК по-прежнему работает.
+        let upload_path = format!("/api/upload?token={token}&name=from-phone.txt");
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let payload = b"uploaded";
+        write!(
+            stream,
+            "PUT {upload_path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            payload.len()
+        )
+        .unwrap();
+        stream.write_all(payload).unwrap();
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response);
+        assert!(response.starts_with("HTTP/1.1 200"), "upload response: {response}");
+        assert!(receive_dir.join("from-phone.txt").is_file());
+
+        match previous_appdata {
+            Some(value) => std::env::set_var("APPDATA", value),
+            None => std::env::remove_var("APPDATA"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

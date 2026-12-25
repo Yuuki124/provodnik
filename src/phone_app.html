@@ -40,6 +40,15 @@ main { width: 100%; max-width: 960px; margin: 0 auto; padding: 12px 12px 30px; }
 .upload-row .btn { flex: 1; }
 .status { min-height: 18px; margin: 4px 2px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .status.error { color: var(--danger); }
+.queue-box { margin: 4px 0 8px; padding: 10px 11px; border: 1px solid #1d5f8f; border-radius: 10px; background: #123a58; }
+.queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.queue-head strong { font-weight: 600; }
+.queue-actions { display: flex; gap: 6px; }
+.queue-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(255,255,255,.08); font-size: 12px; }
+.queue-item-meta { color: var(--muted); font-size: 11px; margin-top: 1px; overflow-wrap: anywhere; }
+.queue-item-main { min-width: 0; flex: 1; }
+.queue-item-name { overflow-wrap: anywhere; }
+.link-btn { border: 0; background: none; color: var(--danger); font-size: 12px; cursor: pointer; padding: 4px 2px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .item { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); }
 .item.folder { cursor: pointer; }
@@ -98,6 +107,16 @@ main { width: 100%; max-width: 960px; margin: 0 auto; padding: 12px 12px 30px; }
       <button id="reloadBtn" class="btn" type="button">Обновить</button>
     </div>
     <div id="status" class="status"></div>
+    <div id="queueBox" class="queue-box hidden">
+      <div class="queue-head">
+        <span><strong>Ожидают отправки на ПК: <span id="queueCount">0</span></strong></span>
+        <span class="queue-actions">
+          <button id="queueSendBtn" class="btn small primary" type="button">Отправить сейчас</button>
+          <button id="queueClearBtn" class="btn small" type="button">Очистить</button>
+        </span>
+      </div>
+      <div id="queueItems"></div>
+    </div>
     <div id="entries" class="list"></div>
   </section>
 
@@ -129,17 +148,226 @@ const state = {
     return id;
   })(),
   deviceName: localStorage.getItem('provodnik_device_name') || 'Телефон',
-  pcName: '',
-  currentPath: '',
+  pcName: localStorage.getItem('provodnik_pc_name') || '',
+  currentPath: localStorage.getItem('provodnik_last_dir') || '',
   parent: null,
   startDir: '',
-  roots: [],
+  roots: (() => {
+    try { return JSON.parse(localStorage.getItem('provodnik_roots') || '[]') || []; } catch (_) { return []; }
+  })(),
   entries: [],
   inbox: [],
   tab: 'files',
   polling: null,
+  online: false,
+  sending: false,
+  checking: false,
+  queue: [],
+  failedIds: new Set(),
 };
 if (params.get('token')) localStorage.setItem('provodnik_token', state.token);
+
+// ---- Оффлайн-очередь загрузок (IndexedDB) ----
+const IDB_NAME = 'provodnik_uploads';
+const IDB_STORE = 'queue';
+let dbPromise = null;
+
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('IndexedDB недоступен')); return; }
+      const request = indexedDB.open(IDB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id', autoIncrement: true });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Не удалось открыть оффлайн-очередь'));
+    });
+  }
+  return dbPromise;
+}
+
+async function idbTx(mode, fn) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, mode);
+    const store = tx.objectStore(IDB_STORE);
+    let result;
+    try { result = fn(store); } catch (error) { reject(error); return; }
+    tx.oncomplete = () => resolve(result && result.result !== undefined ? result.result : result);
+    tx.onerror = () => reject(tx.error || new Error('Ошибка оффлайн-очереди'));
+    tx.onabort = () => reject(tx.error || new Error('Оффлайн-очередь прервана'));
+  });
+}
+
+async function idbAdd(record) { return idbTx('readwrite', store => store.add(record)); }
+async function idbAll() { return idbTx('readonly', store => store.getAll()); }
+async function idbDelete(id) { return idbTx('readwrite', store => store.delete(id)); }
+async function idbClear() { return idbTx('readwrite', store => store.clear()); }
+
+async function reloadQueue() {
+  try {
+    const records = await idbAll();
+    records.sort((a, b) => a.id - b.id);
+    state.queue = records;
+  } catch (_) {
+    state.queue = [];
+  }
+  renderQueue();
+}
+
+function renderQueue() {
+  const box = $('queueBox');
+  const count = state.queue.length;
+  box.classList.toggle('hidden', count === 0);
+  $('queueCount').textContent = String(count);
+  const list = $('queueItems');
+  list.textContent = '';
+  state.queue.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'queue-item';
+    const main = document.createElement('div');
+    main.className = 'queue-item-main';
+    const name = document.createElement('div');
+    name.className = 'queue-item-name';
+    name.textContent = item.name;
+    const meta = document.createElement('div');
+    meta.className = 'queue-item-meta';
+    meta.textContent = fmtSize(item.size) + (item.error ? ' · ' + item.error : ' · отправится при подключении к ПК');
+    main.appendChild(name);
+    main.appendChild(meta);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'link-btn';
+    remove.textContent = 'Убрать';
+    remove.addEventListener('click', async () => {
+      try { await idbDelete(item.id); } catch (_) {}
+      state.failedIds.delete(item.id);
+      await reloadQueue();
+      updateConnState();
+    });
+    row.appendChild(main);
+    row.appendChild(remove);
+    list.appendChild(row);
+  });
+}
+
+function queueTargetDir() {
+  return state.currentPath || state.startDir || '';
+}
+
+async function enqueueFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  let added = 0;
+  for (const file of files) {
+    try {
+      await idbAdd({
+        name: file.name,
+        dir: queueTargetDir(),
+        size: file.size,
+        blob: file,
+        createdAt: Date.now(),
+        error: '',
+      });
+      added++;
+    } catch (error) {
+      setStatus('Не удалось сохранить ' + file.name + ' в очередь: ' + error.message, true);
+    }
+  }
+  await reloadQueue();
+  if (added) {
+    showStatusAfterQueue();
+  }
+  processQueue(false);
+}
+
+function showStatusAfterQueue() {
+  if (state.online) {
+    setStatus('Отправка файлов на ПК…', false);
+  } else {
+    setStatus('Файлы сохранены в очередь и отправятся, когда появится связь с ПК', false);
+  }
+}
+
+async function processQueue(manual) {
+  if (state.sending) return;
+  state.sending = true;
+  let sent = 0;
+  let failedNetwork = false;
+  let changed = false;
+  try {
+    if (!state.queue.length) { await reloadQueue(); }
+    for (const item of [...state.queue]) {
+      if (!manual && state.failedIds.has(item.id)) continue;
+      setStatus('Отправка ' + item.name + ' (' + fmtSize(item.size) + ')…', false);
+      const url = buildUrl('/api/upload', { dir: item.dir || queueTargetDir(), name: item.name }).toString();
+      try {
+        const res = await fetch(url, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: item.blob,
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+        if (!res.ok || !data || data.ok === false) {
+          const error = new Error((data && data.error) || ('Ошибка ' + res.status));
+          error.status = res.status;
+          throw error;
+        }
+        await idbDelete(item.id);
+        state.failedIds.delete(item.id);
+        state.online = true;
+        sent++;
+        changed = true;
+        await reloadQueue();
+      } catch (error) {
+        if (error.status === 403) {
+          state.online = false;
+          showLogin('Код подключения устарел — введите новый код из окна на ПК. Файлы останутся в очереди.');
+          return;
+        }
+        if (!error.status) {
+          failedNetwork = true;
+          state.online = false;
+          markFailed(item, 'нет связи с ПК');
+          break;
+        }
+        state.failedIds.add(item.id);
+        markFailed(item, error.message);
+      }
+    }
+  } finally {
+    state.sending = false;
+  }
+  if (changed) await reloadQueue();
+  updateConnState();
+  if (failedNetwork) {
+    setConn('Нет связи с ПК · в очереди ' + state.queue.length, false);
+    setStatus('Нет связи с ПК. Файлы остались в очереди и отправятся автоматически при подключении', true);
+    return;
+  }
+  if (sent > 0) {
+    setStatus('Файлы отправлены на ПК', false);
+    if (state.currentPath) loadList(state.currentPath);
+    setTimeout(() => { if ($('status').textContent === 'Файлы отправлены на ПК') setStatus('', false); }, 3500);
+  } else if (state.queue.length) {
+    renderQueue();
+    updateConnState();
+  } else {
+    if (state.online) setStatus('', false);
+  }
+}
+
+function markFailed(item, text) {
+  item.error = text || '';
+  const idx = state.queue.findIndex(q => q.id === item.id);
+  if (idx >= 0) state.queue[idx].error = item.error;
+  renderQueue();
+}
 
 function setConn(text, ok) {
   $('connText').textContent = text;
@@ -193,10 +421,20 @@ async function requestJson(endpoint, extra, options) {
 }
 
 function showLogin(message) {
+  stopPolling();
   $('login').classList.remove('hidden');
   $('app').classList.add('hidden');
   $('loginMessage').textContent = message || '';
-  $('tokenInput').value = state.token || '';
+  if (document.activeElement !== $('tokenInput')) {
+    $('tokenInput').value = state.token || '';
+  }
+}
+
+function stopPolling() {
+  if (state.polling) {
+    clearInterval(state.polling);
+    state.polling = null;
+  }
 }
 
 function hideLogin() {
@@ -204,15 +442,28 @@ function hideLogin() {
   $('app').classList.remove('hidden');
 }
 
+function updateConnState() {
+  if (state.online) {
+    setConn('Подключено: ' + (state.pcName || 'ПК'), true);
+  } else if (state.queue.length) {
+    setConn('Нет связи с ПК · в очереди ' + state.queue.length, false);
+  } else {
+    setConn('Нет связи с ПК', false);
+  }
+}
+
 async function hello() {
   const data = await requestJson('/api/hello', { id: state.deviceId, name: state.deviceName });
   state.pcName = data.pc_name;
   state.startDir = data.receive_dir;
   state.roots = data.roots || [];
+  state.online = true;
+  localStorage.setItem('provodnik_pc_name', state.pcName || '');
+  localStorage.setItem('provodnik_roots', JSON.stringify(state.roots));
   if (!state.currentPath) state.currentPath = data.receive_dir;
-  $('pcName').textContent = data.pc_name;
+  localStorage.setItem('provodnik_last_dir', state.currentPath || '');
   renderRoots();
-  setConn('Подключено: ' + data.pc_name, true);
+  updateConnState();
 }
 
 function renderRoots() {
@@ -280,10 +531,19 @@ async function loadList(path) {
     state.currentPath = data.path;
     state.parent = data.parent || null;
     state.entries = data.entries || [];
+    state.online = true;
+    localStorage.setItem('provodnik_last_dir', state.currentPath || '');
     renderFiles();
+    updateConnState();
     setStatus('', false);
   } catch (error) {
     if (error.status === 403) { showLogin('Неверный код подключения'); return; }
+    if (!error.status) {
+      state.online = false;
+      updateConnState();
+      setStatus('Нет связи с ПК. Можно выбрать файлы — они встанут в очередь и отправятся при подключении.', true);
+      return;
+    }
     setStatus(error.message, true);
   }
 }
@@ -350,35 +610,7 @@ async function refreshInbox(silent) {
 }
 
 async function uploadFiles(fileList) {
-  const files = Array.from(fileList || []);
-  if (!files.length) return;
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    setStatus('Загрузка ' + (i + 1) + '/' + files.length + ': ' + file.name + ' (' + fmtSize(file.size) + ')…', false);
-    const url = buildUrl('/api/upload', { dir: state.currentPath, name: file.name }).toString();
-    try {
-      const res = await fetch(url, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      });
-      let data = null;
-      try { data = await res.json(); } catch (_) {}
-      if (!res.ok || !data || data.ok === false) {
-        const error = new Error((data && data.error) || ('Ошибка ' + res.status));
-        error.status = res.status;
-        throw error;
-      }
-    } catch (error) {
-      if (error.status === 403) { showLogin('Неверный код подключения'); return; }
-      setStatus('Ошибка загрузки ' + file.name + ': ' + error.message, true);
-      return;
-    }
-  }
-  setStatus('Загрузка завершена', false);
-  await loadList(state.currentPath);
-  setStatus('Файлы загружены в папку ПК', false);
-  setTimeout(() => { if ($('status').textContent === 'Файлы загружены в папку ПК') setStatus('', false); }, 3500);
+  await enqueueFiles(fileList);
 }
 
 function switchTab(tab) {
@@ -394,14 +626,41 @@ function startPolling() {
   if (state.polling) return;
   state.polling = setInterval(async () => {
     if (!state.token) return;
-    try {
-      await hello();
-      if (state.tab === 'inbox') await refreshInbox(true);
-    } catch (error) {
-      if (error.status === 403) { showLogin('Неверный код подключения'); return; }
-      setConn('Нет связи с ПК', false);
-    }
+    checkConnection();
   }, 3000);
+}
+
+async function checkConnection() {
+  if (state.checking) return;
+  state.checking = true;
+  try {
+    const wasOnline = state.online;
+    await hello();
+    if (!wasOnline) {
+      if (state.queue.length) {
+        setStatus('Связь с ПК восстановлена — отправляю файлы из очереди…', false);
+      } else {
+        setStatus('Связь с ПК восстановлена', false);
+        setTimeout(() => { if ($('status').textContent === 'Связь с ПК восстановлена') setStatus('', false); }, 3000);
+      }
+      if (state.currentPath) loadList(state.currentPath);
+    }
+    await refreshInbox(true);
+    if (state.queue.length) processQueue(false);
+  } catch (error) {
+    if (error.status === 403) {
+      state.online = false;
+      showLogin('Код подключения устарел — введите новый код из окна на ПК. Файлы останутся в очереди.');
+      return;
+    }
+    state.online = false;
+    updateConnState();
+    if (!state.queue.length && state.tab === 'files') {
+      setStatus('Нет связи с ПК. Можно выбрать файлы — они встанут в очередь и отправятся при подключении.', true);
+    }
+  } finally {
+    state.checking = false;
+  }
 }
 
 async function start() {
@@ -409,15 +668,20 @@ async function start() {
   hideLogin();
   setConn('Подключение…', null);
   $('deviceName').value = state.deviceName;
+  renderRoots();
+  renderFiles();
+  await reloadQueue();
   try {
     await hello();
     await loadList(state.startDir || state.currentPath);
     await refreshInbox(true);
     startPolling();
+    if (state.queue.length) processQueue(false);
   } catch (error) {
     if (error.status === 403) { showLogin('Неверный код подключения'); return; }
-    setConn('Нет связи с ПК', false);
-    setStatus(error.message, true);
+    state.online = false;
+    updateConnState();
+    setStatus('Нет связи с ПК. Можно выбрать файлы — они встанут в очередь и отправятся при подключении.', true);
     startPolling();
   }
 }
@@ -439,6 +703,17 @@ $('fileInput').addEventListener('change', event => {
   uploadFiles(event.target.files);
   event.target.value = '';
 });
+$('queueSendBtn').addEventListener('click', () => {
+  state.failedIds.clear();
+  processQueue(true);
+});
+$('queueClearBtn').addEventListener('click', async () => {
+  try { await idbClear(); } catch (_) {}
+  state.failedIds.clear();
+  await reloadQueue();
+  updateConnState();
+  if (state.online) setStatus('', false);
+});
 $('deviceName').addEventListener('change', event => {
   const name = event.target.value.trim() || 'Телефон';
   state.deviceName = name;
@@ -448,6 +723,9 @@ $('deviceName').addEventListener('change', event => {
 });
 $('tabFiles').addEventListener('click', () => switchTab('files'));
 $('tabInbox').addEventListener('click', () => switchTab('inbox'));
+
+window.addEventListener('online', () => { checkConnection(); });
+window.addEventListener('offline', () => { state.online = false; updateConnState(); });
 
 start();
 </script>
