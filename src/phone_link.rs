@@ -12,7 +12,6 @@ use tiny_http::{Header, Request, Response, Server, StatusCode};
 
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(12);
 const DISCOVERY_PORT: u16 = 38474;
-const PHONE_APP_HTML: &str = include_str!("phone_app.html");
 /// Особый адресат: файл из очереди может забрать любое подключившееся устройство.
 const ANY_DEVICE: &str = "*";
 
@@ -603,18 +602,6 @@ fn make_qr_texture(ctx: &egui::Context, data: &str) -> Option<egui::TextureHandl
 fn handle_request(request: Request, shared: Arc<Mutex<PhoneShared>>) {
     let method = request.method().as_str().to_string();
     let (path, params) = parse_url(request.url());
-
-    if method == "GET" && (path == "/" || path == "/index.html") {
-        let header = Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-            .unwrap();
-        let response = Response::from_string(PHONE_APP_HTML)
-            .with_header(header)
-            .with_header(
-                Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap(),
-            );
-        let _ = request.respond(response);
-        return;
-    }
 
     let token_ok = {
         let shared = shared.lock().unwrap();
