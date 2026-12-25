@@ -60,6 +60,7 @@ struct TransferEvent {
 
 struct PhoneShared {
     token: String,
+    pc_id: String,
     pc_name: String,
     receive_dir: PathBuf,
     devices: HashMap<String, DeviceRecord>,
@@ -139,10 +140,12 @@ impl PhoneState {
     pub fn start(receive_dir: PathBuf, ctx: &egui::Context) -> Self {
         let _ = std::fs::create_dir_all(&receive_dir);
         let token = load_or_make_token();
+        let pc_id = load_or_make_pc_id();
         let pc_name = pc_name();
         let restored = load_outbox();
         let shared = Arc::new(Mutex::new(PhoneShared {
             token: token.clone(),
+            pc_id: pc_id.clone(),
             pc_name: pc_name.clone(),
             receive_dir: receive_dir.clone(),
             devices: HashMap::new(),
@@ -192,7 +195,7 @@ impl PhoneState {
                 std::thread::spawn(move || handle_request(request, shared));
             }
         });
-        spawn_discovery(port);
+        spawn_discovery(port, pc_id);
 
         Self {
             shared,
@@ -421,6 +424,35 @@ fn load_or_make_token() -> String {
     token
 }
 
+fn pc_id_store() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("pc_id.txt"))
+}
+
+/// Постоянный идентификатор компьютера. Телефон хранит его в подключении,
+/// чтобы узнавать этот ПК после смены IP-адреса или порта.
+fn load_or_make_pc_id() -> String {
+    if let Some(path) = pc_id_store() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let saved = text.trim();
+            if (6..=64).contains(&saved.len())
+                && saved
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+            {
+                return saved.to_string();
+            }
+        }
+    }
+    let pc_id = format!("pc-{}", make_token().to_lowercase());
+    if let Some(path) = pc_id_store() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, &pc_id);
+    }
+    pc_id
+}
+
 fn load_outbox() -> PersistedOutbox {
     let Some(store) = outbox_store() else {
         return PersistedOutbox::default();
@@ -502,7 +534,7 @@ fn local_ip() -> Option<IpAddr> {
 
 /// Отвечает на UDP-broadcast запросы приложения «Проводник» для Android:
 /// телефон находит запущенный на ПК Проводник в той же сети Wi-Fi без ввода адреса.
-fn spawn_discovery(http_port: u16) {
+fn spawn_discovery(http_port: u16, pc_id: String) {
     std::thread::spawn(move || {
         let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
             Ok(socket) => socket,
@@ -523,13 +555,14 @@ fn spawn_discovery(http_port: u16) {
             if !is_discover {
                 continue;
             }
-            let reply = json!({
-                "app": "provodnik",
-                "type": "offer",
-                "v": 1,
-                "pc_name": name,
-                "http_port": http_port,
-            })
+        let reply = json!({
+            "app": "provodnik",
+            "type": "offer",
+            "v": 1,
+            "pc_id": pc_id.clone(),
+            "pc_name": name,
+            "http_port": http_port,
+        })
             .to_string();
             let _ = socket.send_to(reply.as_bytes(), peer);
         }
@@ -706,6 +739,7 @@ fn handle_hello(
         let roots = root_list(&shared.receive_dir);
         json!({
             "ok": true,
+            "pc_id": shared.pc_id.clone(),
             "pc_name": shared.pc_name.clone(),
             "receive_dir": shared.receive_dir.display().to_string(),
             "home": home_dir().display().to_string(),
@@ -1194,18 +1228,31 @@ mod tests {
         assert_eq!(snapshot.pending, 1);
         assert_eq!(snapshot.queued[0].target, "Любое устройство");
         assert!(appdata.join("provodnik").join("phone_outbox.json").is_file());
+        let pc_id_file = appdata.join("provodnik").join("pc_id.txt");
+        assert!(pc_id_file.is_file());
+        let pc_id_first = std::fs::read_to_string(&pc_id_file).unwrap().trim().to_string();
+        assert!(!pc_id_first.is_empty());
         let token = state.token.clone();
         drop(state);
 
-        // Перезапуск Проводника: очередь и код подключения восстановлены с диска.
+        // Перезапуск Проводника: очередь, код и pc_id восстановлены с диска.
         let state = PhoneState::start(receive_dir.clone(), &ctx);
         assert_eq!(state.token, token);
+        assert_eq!(
+            std::fs::read_to_string(&pc_id_file).unwrap().trim(),
+            pc_id_first
+        );
         assert_eq!(state.snapshot().pending, 1);
         let port = port_of(&state.base_url);
 
         // Устройство появилось в сети и видит файл во входящих.
-        let (status, _) = http_get(port, &format!("/api/hello?token={token}&id=dev-1&name=Phone"));
+        let (status, hello_body) =
+            http_get(port, &format!("/api/hello?token={token}&id=dev-1&name=Phone"));
         assert_eq!(status, 200);
+        assert!(
+            hello_body.contains(&format!("\"pc_id\":\"{pc_id_first}\"")),
+            "hello body: {hello_body}"
+        );
         let (status, body) = http_get(
             port,
             &format!("/api/inbox?token={token}&device=dev-1"),
