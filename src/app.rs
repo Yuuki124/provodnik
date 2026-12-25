@@ -41,6 +41,7 @@ pub struct Tab {
     pub results: Option<SearchResults>,
     pub selection: BTreeSet<PathBuf>,
     pub last_selected: Option<usize>,
+    pub anchor: Option<usize>,
     pub sort: SortKey,
     pub asc: bool,
     pub view: ViewMode,
@@ -69,6 +70,7 @@ impl Tab {
             results: None,
             selection: BTreeSet::new(),
             last_selected: None,
+            anchor: None,
             sort: SortKey::Name,
             asc: true,
             view: ViewMode::Details,
@@ -206,6 +208,7 @@ impl Tab {
         self.search_job = None;
         self.selection.clear();
         self.last_selected = None;
+        self.anchor = None;
         if computer || network {
             self.entries.clear();
             self.list.clear();
@@ -303,6 +306,13 @@ pub struct Clipboard {
 #[derive(Clone)]
 pub struct DragPayload {
     pub paths: Vec<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct Marquee {
+    pub start: egui::Pos2,
+    pub current: egui::Pos2,
+    pub additive: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -532,6 +542,8 @@ pub struct App {
     clipboard_seq: Option<u32>,
     hwnd: Option<isize>,
     pub drag_payload: Option<DragPayload>,
+    pub marquee: Option<Marquee>,
+    pub marquee_press: Option<(egui::Pos2, bool)>,
     pub paste_job: Option<PasteJob>,
     pub network_dialog: Option<NetworkDialogState>,
     was_focused: bool,
@@ -622,6 +634,8 @@ impl App {
             clipboard_seq: None,
             hwnd,
             drag_payload: None,
+            marquee: None,
+            marquee_press: None,
             paste_job: None,
             network_dialog: None,
             was_focused: true,
@@ -783,6 +797,8 @@ impl App {
                     let tab = self.tab_mut();
                     tab.selection.clear();
                     tab.selection.insert(path.clone());
+                    tab.anchor = None;
+                    tab.last_selected = None;
                     tab.scroll_to = Some(path);
                 }
             }
@@ -1118,6 +1134,8 @@ impl App {
                 let tab = self.tab_mut();
                 tab.selection.clear();
                 tab.selection.insert(target.clone());
+                tab.anchor = None;
+                tab.last_selected = None;
                 tab.scroll_to = Some(target);
                 self.preview.key = None;
                 self.toast("Переименовано");
@@ -1564,6 +1582,8 @@ impl App {
                 let tab = self.tab_mut();
                 tab.selection.clear();
                 tab.selection.insert(path.clone());
+                tab.anchor = None;
+                tab.last_selected = None;
                 tab.scroll_to = Some(path.clone());
                 self.rename = Some(RenameState {
                     path,
@@ -1585,6 +1605,8 @@ impl App {
                 let tab = self.tab_mut();
                 tab.selection.clear();
                 tab.selection.insert(path.clone());
+                tab.anchor = None;
+                tab.last_selected = None;
                 tab.scroll_to = Some(path.clone());
                 self.rename = Some(RenameState {
                     path,
@@ -1753,6 +1775,10 @@ impl App {
                 .collect();
             let paths: BTreeSet<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
             tab.selection.retain(|path| paths.contains(path));
+            tab.anchor = None;
+            if tab.selection.is_empty() {
+                tab.last_selected = None;
+            }
             tab.list = entries;
         }
     }
@@ -1773,26 +1799,88 @@ impl App {
         if tab.list.is_empty() {
             return;
         }
+        let last = tab.list.len() as isize - 1;
         let current = match tab.last_selected {
             Some(index) => index as isize + delta,
             None => {
                 if delta > 0 {
                     0
                 } else {
-                    tab.list.len() as isize - 1
+                    last
                 }
             }
         };
-        let next = current.clamp(0, tab.list.len() as isize - 1) as usize;
-        tab.last_selected = Some(next);
+        let next = current.clamp(0, last) as usize;
         let path = tab.list[next].path.clone();
         if extend {
-            tab.selection.insert(path.clone());
+            let anchor = tab
+                .anchor
+                .or(tab.last_selected)
+                .unwrap_or(next)
+                .min(tab.list.len() - 1);
+            tab.anchor = Some(anchor);
+            let (from, to) = (anchor.min(next), anchor.max(next));
+            tab.selection.clear();
+            for k in from..=to {
+                tab.selection.insert(tab.list[k].path.clone());
+            }
         } else {
+            tab.anchor = Some(next);
             tab.selection.clear();
             tab.selection.insert(path.clone());
         }
+        tab.last_selected = Some(next);
         tab.scroll_to = Some(path);
+    }
+
+    pub fn update_marquee(&mut self, ctx: &Context, targets: &[(PathBuf, egui::Rect)]) {
+        let Some(marquee) = self.marquee.as_mut() else {
+            return;
+        };
+        let (pos, released) = ctx.input(|i| {
+            (
+                i.pointer.latest_pos(),
+                i.pointer.any_released() || !i.pointer.primary_down(),
+            )
+        });
+        if let Some(pos) = pos {
+            marquee.current = pos;
+        }
+        if released {
+            let marquee = self.marquee.take().unwrap();
+            self.marquee_press = None;
+            let rect = egui::Rect::from_two_pos(marquee.start, marquee.current);
+            let tab = self.tab_mut();
+            if !marquee.additive {
+                tab.selection.clear();
+            }
+            for (path, target) in targets {
+                if rect.intersects(*target) {
+                    tab.selection.insert(path.clone());
+                }
+            }
+            tab.anchor = None;
+            tab.last_selected = None;
+            return;
+        }
+        let rect = egui::Rect::from_two_pos(marquee.start, marquee.current);
+        let p = theme::palette(self.mode, self.accent);
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("mt-marquee"),
+        ));
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(2),
+            p.accent.gamma_multiply(0.16),
+        );
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::same(2),
+            egui::Stroke::new(1.0_f32, p.accent),
+            egui::StrokeKind::Inside,
+        );
+        ctx.request_repaint();
     }
 
     fn fit_window(&mut self, ctx: &Context) {
@@ -2027,7 +2115,10 @@ impl App {
             self.tab_mut().up(hidden);
         }
         if escape {
-            if self.drag_payload.is_some() {
+            if self.marquee.is_some() {
+                self.marquee = None;
+                self.marquee_press = None;
+            } else if self.drag_payload.is_some() {
                 self.drag_payload = None;
             } else {
                 let hidden = self.show_hidden;
@@ -2036,12 +2127,16 @@ impl App {
                     tab.clear_search(hidden);
                 } else {
                     tab.selection.clear();
+                    tab.anchor = None;
+                    tab.last_selected = None;
                 }
             }
         }
         if ctrl_a {
             let tab = self.tab_mut();
             tab.selection = tab.list.iter().map(|e| e.path.clone()).collect();
+            tab.anchor = None;
+            tab.last_selected = None;
         }
         if (ctrl_c || ctrl_x) && !computer {
             let paths: Vec<PathBuf> = self.tab().selected_paths();

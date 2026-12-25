@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Context, Id, Response, Sense, Ui};
 use egui::{Align2, CornerRadius, FontId, Rect, RichText, Stroke};
 
-use crate::app::{Action, App, RenameState, Tab};
+use crate::app::{Action, App, Marquee, RenameState, Tab};
 use crate::fs;
 use crate::model::{
     DriveKind, Entry, GroupKey, NetworkItem, NetworkItemKind, QuickIcon, SortKey, ViewMode,
@@ -309,6 +309,33 @@ impl TileStyle {
     }
 }
 impl App {
+    fn start_marquee(&mut self, ui: &Ui, pressed_on_background: bool) {
+        let (origin, latest, additive) = ui.input(|i| {
+            let press = self.marquee_press.map(|(pos, _)| pos);
+            let origin = i
+                .pointer
+                .press_origin()
+                .or(press)
+                .or_else(|| i.pointer.latest_pos());
+            let additive = self
+                .marquee_press
+                .map(|(_, add)| add)
+                .unwrap_or(i.modifiers.ctrl || i.modifiers.shift);
+            (origin, i.pointer.latest_pos(), additive)
+        });
+        if !pressed_on_background {
+            return;
+        }
+        let Some(start) = origin else {
+            return;
+        };
+        self.marquee = Some(Marquee {
+            start,
+            current: latest.unwrap_or(start),
+            additive,
+        });
+    }
+
     pub fn files_panel(&mut self, ctx: &Context) {
         let p = theme::palette(self.mode, self.accent);
         self.sync_computer_list();
@@ -444,7 +471,11 @@ impl App {
             .unwrap_or_default();
         let folder_path = self.tab().path.clone();
         let bg_rect = ui.available_rect_before_wrap();
-        let bg = ui.interact(bg_rect, Id::new(("mt-bg", tab_id)), Sense::click());
+        let bg = ui.interact(
+            bg_rect,
+            Id::new(("mt-bg", tab_id)),
+            Sense::click_and_drag(),
+        );
         bg.context_menu(|ui| {
             empty_folder_menu(
                 ui,
@@ -457,7 +488,29 @@ impl App {
                 folder_group,
             );
         });
+        // NOTE: не вызывать внутри ui.input методов Response, которые сами
+        // берут блокировку контекста (drag_started_by/dragged_by) — это дедлок.
+        let (pressed_bg, drag_started, primary_drag, released_now) = ui.input(|i| {
+            (
+                i.pointer.any_pressed() && bg.is_pointer_button_down_on(),
+                bg.drag_started(),
+                i.pointer.primary_down() || i.pointer.primary_released(),
+                i.pointer.any_released(),
+            )
+        });
+        if pressed_bg {
+            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+                self.marquee_press = Some((pos, additive));
+            }
+        } else if released_now && self.marquee.is_none() {
+            self.marquee_press = None;
+        }
+        if drag_started && primary_drag {
+            self.start_marquee(ui, self.marquee_press.is_some());
+        }
 
+        let mut marquee_targets: Vec<(PathBuf, Rect)> = Vec::new();
         let mut rename = self.rename.take();
         let mut rename_result: Option<RenameEditResult> = None;
         {
@@ -504,6 +557,7 @@ impl App {
                                     &mut actions,
                                     &mut rename,
                                     &mut rename_result,
+                                    &mut marquee_targets,
                                 ),
                             }
                         }
@@ -511,6 +565,7 @@ impl App {
             }
         }
 
+        self.update_marquee(ui.ctx(), &marquee_targets);
         apply_rename_outcome(self, rename, rename_result);
         if let Some(key) = new_sort {
             let tab = self.tab_mut();
@@ -542,7 +597,11 @@ impl App {
         let asc = self.tab().asc;
         let group = self.tab().group;
         let bg_rect = ui.available_rect_before_wrap();
-        let bg = ui.interact(bg_rect, Id::new(("mt-bg-icons", tab_id)), Sense::click());
+        let bg = ui.interact(
+            bg_rect,
+            Id::new(("mt-bg-icons", tab_id)),
+            Sense::click_and_drag(),
+        );
         bg.context_menu(|ui| {
             empty_folder_menu(
                 ui,
@@ -555,12 +614,34 @@ impl App {
                 group,
             );
         });
+        // NOTE: не вызывать внутри ui.input методов Response, которые сами
+        // берут блокировку контекста (drag_started_by/dragged_by) — это дедлок.
+        let (pressed_bg, drag_started, primary_drag, released_now) = ui.input(|i| {
+            (
+                i.pointer.any_pressed() && bg.is_pointer_button_down_on(),
+                bg.drag_started(),
+                i.pointer.primary_down() || i.pointer.primary_released(),
+                i.pointer.any_released(),
+            )
+        });
+        if pressed_bg {
+            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+                self.marquee_press = Some((pos, additive));
+            }
+        } else if released_now && self.marquee.is_none() {
+            self.marquee_press = None;
+        }
+        if drag_started && primary_drag {
+            self.start_marquee(ui, self.marquee_press.is_some());
+        }
         let cut_list: Vec<PathBuf> = self
             .clipboard
             .as_ref()
             .filter(|clip| clip.cut)
             .map(|clip| clip.paths.clone())
             .unwrap_or_default();
+        let mut marquee_targets: Vec<(PathBuf, Rect)> = Vec::new();
         let mut rename = self.rename.take();
         let mut rename_result: Option<RenameEditResult> = None;
 
@@ -619,6 +700,7 @@ impl App {
                             if !ui.is_rect_visible(rect) {
                                 continue;
                             }
+                            marquee_targets.push((path.clone(), rect));
                             if selected {
                                 ui.painter().rect_filled(
                                     rect,
@@ -765,6 +847,7 @@ impl App {
                             if !rename_active && resp.secondary_clicked() && !tab.selection.contains(&path) {
                                 tab.selection.clear();
                                 tab.selection.insert(path.clone());
+                                tab.anchor = Some(index);
                                 tab.last_selected = Some(index);
                             }
                             if !rename_active && resp.secondary_clicked() {
@@ -778,6 +861,7 @@ impl App {
                                 } else {
                                     tab.selection.clear();
                                     tab.selection.insert(path.clone());
+                                    tab.anchor = Some(index);
                                     tab.last_selected = Some(index);
                                     vec![path.clone()]
                                 };
@@ -810,6 +894,7 @@ impl App {
                 }
             });
 
+        self.update_marquee(ui.ctx(), &marquee_targets);
         apply_rename_outcome(self, rename, rename_result);
         for action in actions {
             self.apply_action(ui.ctx(), action);
@@ -1214,6 +1299,7 @@ impl App {
                                 let tab = &mut self.tabs[self.active];
                                 tab.selection.clear();
                                 tab.selection.insert(path.clone());
+                                tab.anchor = Some(orig);
                                 tab.last_selected = Some(orig);
                             }
                             resp.context_menu(|ui| {
@@ -1408,6 +1494,7 @@ impl App {
                                     let tab = &mut self.tabs[self.active];
                                     tab.selection.clear();
                                     tab.selection.insert(path.clone());
+                                    tab.anchor = Some(orig);
                                     tab.last_selected = Some(orig);
                                 }
                                 resp.context_menu(|ui| {
@@ -1862,6 +1949,7 @@ fn details_row(
     actions: &mut Vec<Action>,
     rename: &mut Option<RenameState>,
     rename_result: &mut Option<RenameEditResult>,
+    marquee_targets: &mut Vec<(PathBuf, Rect)>,
 ) {
     let entry = &tab.list[index];
     let path = entry.path.clone();
@@ -1882,6 +1970,7 @@ fn details_row(
     if !ui.is_rect_visible(rect) {
         return;
     }
+    marquee_targets.push((path.clone(), rect));
     if selected {
         ui.painter().rect_filled(
             rect.shrink2(egui::vec2(4.0, 1.0)),
@@ -1962,6 +2051,7 @@ fn details_row(
     if !rename_active && resp.secondary_clicked() && !tab.selection.contains(&path) {
         tab.selection.clear();
         tab.selection.insert(path.clone());
+        tab.anchor = Some(index);
         tab.last_selected = Some(index);
     }
     if !rename_active && resp.secondary_clicked() {
@@ -1974,6 +2064,7 @@ fn details_row(
         } else {
             tab.selection.clear();
             tab.selection.insert(path.clone());
+            tab.anchor = Some(index);
             tab.last_selected = Some(index);
             vec![path.clone()]
         };
@@ -2101,24 +2192,32 @@ fn empty_folder_menu(
 fn handle_click(ui: &Ui, tab: &mut Tab, index: usize, path: &PathBuf) {
     let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.ctrl));
     if shift {
-        if let Some(anchor) = tab.last_selected {
-            let (from, to) = (anchor.min(index), anchor.max(index));
-            for k in from..=to {
-                if let Some(entry) = tab.list.get(k) {
-                    tab.selection.insert(entry.path.clone());
-                }
-            }
-        } else {
-            tab.selection.insert(path.clone());
+        let anchor = tab
+            .anchor
+            .or(tab.last_selected)
+            .unwrap_or(index)
+            .min(tab.list.len().saturating_sub(1));
+        tab.anchor = Some(anchor);
+        let (from, to) = (anchor.min(index), anchor.max(index));
+        if !ctrl {
+            tab.selection.clear();
         }
+        for k in from..=to {
+            if let Some(entry) = tab.list.get(k) {
+                tab.selection.insert(entry.path.clone());
+            }
+        }
+        tab.last_selected = Some(index);
     } else if ctrl {
         if !tab.selection.remove(path) {
             tab.selection.insert(path.clone());
         }
+        tab.anchor = Some(index);
         tab.last_selected = Some(index);
     } else {
         tab.selection.clear();
         tab.selection.insert(path.clone());
+        tab.anchor = Some(index);
         tab.last_selected = Some(index);
     }
 }
