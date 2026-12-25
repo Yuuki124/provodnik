@@ -850,6 +850,7 @@ fn handle_upload(
     let raw_name = params.get("name").map(String::as_str).unwrap_or("file.bin");
     let name = safe_file_name(raw_name);
     let target = crate::fs::unique_child(&dir, &name);
+    let expected_length = request.body_length();
     let mut file = match File::create(&target) {
         Ok(file) => file,
         Err(err) => {
@@ -867,6 +868,15 @@ fn handle_upload(
     };
     drop(file);
     let size = match copy_result {
+        Ok(size) if expected_length.is_some_and(|expected| size != expected as u64) => {
+            let _ = std::fs::remove_file(&target);
+            respond_json(
+                request,
+                500,
+                json!({"ok": false, "error": "Загрузка прервана: файл получен не полностью"}),
+            );
+            return;
+        }
         Ok(size) => size,
         Err(err) => {
             let _ = std::fs::remove_file(&target);
@@ -1248,6 +1258,22 @@ mod tests {
         let _ = stream.read_to_string(&mut response);
         assert!(response.starts_with("HTTP/1.1 200"), "upload response: {response}");
         assert!(receive_dir.join("from-phone.txt").is_file());
+
+        // Обрыв загрузки не должен оставлять недописанный файл на диске.
+        let partial_path = format!("/api/upload?token={token}&name=partial.bin");
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            stream,
+            "PUT {partial_path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100000\r\n\r\n"
+        )
+        .unwrap();
+        stream.write_all(&[b'x'; 100]).unwrap();
+        drop(stream);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            !receive_dir.join("partial.bin").exists(),
+            "обрыв загрузки оставил недописанный файл"
+        );
 
         match previous_appdata {
             Some(value) => std::env::set_var("APPDATA", value),
