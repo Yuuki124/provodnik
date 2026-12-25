@@ -5,6 +5,7 @@ mod clipboard;
 mod fs;
 mod model;
 mod ole_drag;
+mod phone_link;
 mod shell_menu;
 mod theme;
 mod ui;

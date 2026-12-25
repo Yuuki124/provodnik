@@ -1,6 +1,6 @@
 [package]
 name = "provodnik"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "Проводник в стиле Windows 11 на Rust + egui"
 
@@ -17,6 +17,9 @@ calamine = "0.40.0"
 zip = "9"
 quick-xml = "0.42"
 pdf-extract = "0.12.1"
+tiny_http = "0.12"
+serde_json = "1"
+qrcode = { version = "0.14", default-features = false }
 
 raw-window-handle = "0.6"
 

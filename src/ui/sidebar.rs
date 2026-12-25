@@ -46,6 +46,7 @@ impl App {
         let mut open_network_tab = false;
         let mut toggle_computer = false;
         let mut open_dups = false;
+        let mut open_phone = false;
         let mut toggle_networks = false;
         let mut blocked: Option<String> = None;
         let mut actions: Vec<Action> = Vec::new();
@@ -61,7 +62,7 @@ impl App {
             .width_range(196.0..=340.0)
             .frame(frame)
             .show(ctx, |ui| {
-                let max_height = (ui.available_height() - 46.0).max(96.0);
+                let max_height = (ui.available_height() - 86.0).max(96.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .max_height(max_height)
@@ -366,6 +367,17 @@ impl App {
                     if resp.clicked() {
                         open_dups = true;
                     }
+                    ui.add_space(2.0);
+                    let resp_phone = ui.add(
+                        egui::Button::new(RichText::new("Обмен с телефоном").size(12.0))
+                            .fill(p.card)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(egui::vec2(ui.available_width(), 28.0)),
+                    );
+                    if resp_phone.clicked() {
+                        open_phone = true;
+                    }
                 });
             });
 
@@ -402,6 +414,9 @@ impl App {
         }
         if open_dups {
             self.open_duplicates();
+        }
+        if open_phone {
+            self.open_phone_view();
         }
         for action in actions {
             self.apply_action(ctx, action);

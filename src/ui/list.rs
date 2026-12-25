@@ -323,6 +323,14 @@ impl App {
         egui::CentralPanel::default()
             .frame(frame)
             .show(ctx, |ui| {
+                if self.dup.open {
+                    self.duplicates_view(ui, &p);
+                    return;
+                }
+                if self.phone.open {
+                    self.phone_view(ui, &p);
+                    return;
+                }
                 let tab = self.tab();
                 let network = tab.network;
                 let computer = tab.computer;
@@ -828,7 +836,6 @@ impl App {
             .cloned()
             .collect();
         let drives = self.drives.clone();
-        let loading = self.drives_loading;
         let all_list = self.tab().list.clone();
         let network_paths: std::collections::BTreeSet<PathBuf> = drives
             .iter()
@@ -994,25 +1001,6 @@ impl App {
                     if drives_header.clicked() {
                         toggle_drives = true;
                     }
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if loading {
-                                ui.spinner();
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Обновить").size(11.0),
-                                    )
-                                    .frame(false),
-                                )
-                                .clicked()
-                            {
-                                refresh = true;
-                            }
-                        },
-                    );
                 });
                 if !drives_collapsed {
                     ui.add_space(8.0);
@@ -1525,6 +1513,16 @@ impl App {
             }
         }
 
+        for device in self.phone.online_devices() {
+            devices.push(NetworkItem {
+                name: device.name,
+                detail: format!("Телефон Provodnik · {}", device.ip),
+                location: "provodnik://phone".into(),
+                path: None,
+                kind: NetworkItemKind::Device,
+            });
+        }
+
         if !filter.is_empty() {
             resources.retain(|item| {
                 item.name.to_lowercase().contains(&filter)
@@ -1802,8 +1800,11 @@ fn network_section(
                     format!("{}\n{}\n{}", item.name, item.detail, item.location)
                 };
                 let resp = resp.on_hover_text(tip);
+                let is_phone_link = item.location == "provodnik://phone";
                 if resp.clicked() {
-                    if let Some(path) = &item.path {
+                    if is_phone_link {
+                        actions.push(Action::OpenPhoneView);
+                    } else if let Some(path) = &item.path {
                         actions.push(Action::Open(path.clone()));
                     } else if !item.location.is_empty() {
                         actions.push(Action::OpenShellPath(item.location.clone()));
@@ -1812,7 +1813,9 @@ fn network_section(
                 resp.context_menu(|ui| {
                     prepare_menu(ui);
                     if ui.button("Открыть").clicked() {
-                        if let Some(path) = &item.path {
+                        if is_phone_link {
+                            actions.push(Action::OpenPhoneView);
+                        } else if let Some(path) = &item.path {
                             actions.push(Action::Open(path.clone()));
                         } else if !item.location.is_empty() {
                             actions.push(Action::OpenShellPath(item.location.clone()));
@@ -1833,7 +1836,7 @@ fn network_section(
                             actions.push(Action::Properties(path.clone()));
                             ui.close_menu();
                         }
-                    } else if !item.location.is_empty() {
+                    } else if !item.location.is_empty() && !is_phone_link {
                         ui.separator();
                         if ui.button("Свойства").clicked() {
                             actions.push(Action::ShellPathProperties(item.location.clone()));

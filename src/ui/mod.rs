@@ -11,6 +11,7 @@ pub mod dialogs;
 pub mod duplicates;
 pub mod icons;
 pub mod list;
+pub mod phone;
 pub mod preview;
 pub mod sidebar;
 pub mod tabs;

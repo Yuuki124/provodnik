@@ -15,6 +15,7 @@ use crate::model::{
     DriveInfo, Entry, GroupKey, NetworkItem, QuickIcon, QuickLink, SortKey, ViewMode,
 };
 use crate::ole_drag;
+use crate::phone_link::PhoneState;
 use crate::shell_menu;
 use crate::theme::{self, ThemeMode};
 
@@ -413,6 +414,10 @@ pub struct PropertiesState {
 pub struct DupState {
     pub open: bool,
     pub root: PathBuf,
+    pub root_input: String,
+    pub custom_root: bool,
+    pub synced_marker: Option<(u64, PathBuf, bool, bool)>,
+    pub view_marker: Option<(u64, PathBuf, bool, bool)>,
     pub min_kb: u64,
     pub scanning: bool,
     pub cancel: Arc<AtomicBool>,
@@ -426,9 +431,14 @@ pub struct DupState {
 
 impl DupState {
     fn new(root: PathBuf) -> Self {
+        let root_input = root.display().to_string();
         Self {
             open: false,
             root,
+            root_input,
+            custom_root: false,
+            synced_marker: None,
+            view_marker: None,
             min_kb: 64,
             scanning: false,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -475,6 +485,7 @@ pub enum Action {
     ComputerProperties,
     AddNetworkResource,
     RefreshNetwork,
+    OpenPhoneView,
     OpenShellPath(String),
     ShellPathProperties(String),
     BeginDrag(Vec<PathBuf>),
@@ -530,6 +541,7 @@ pub struct App {
     pub toast: Option<Toast>,
     pub preview: PreviewCache,
     pub dup: DupState,
+    pub phone: PhoneState,
     pub tab_rects: Vec<(u64, egui::Rect)>,
     pub drag_tab: Option<u64>,
     pub focus_address: bool,
@@ -576,10 +588,12 @@ impl App {
             .unwrap_or(0);
         for path in &pinned {
             if !quick.iter().any(|link| link.path == *path) {
-                quick.insert(insert_at, quick_link_for(path));
+            quick.insert(insert_at, quick_link_for(path));
                 insert_at += 1;
             }
         }
+        let receive_dir = home.join("Downloads").join("Provodnik");
+        let phone = PhoneState::start(receive_dir, ctx);
         let mut app = Self {
             tabs,
             active: 0,
@@ -620,6 +634,7 @@ impl App {
                 data: PreviewData::Empty,
             },
             dup: DupState::new(dup_root),
+            phone,
             tab_rects: Vec::new(),
             drag_tab: None,
             focus_address: false,
@@ -795,6 +810,7 @@ impl App {
                 self.refresh_drives();
                 self.refresh_network();
             }
+            Action::OpenPhoneView => self.open_phone_view(),
             Action::OpenShellPath(location) => {
                 if !shell_menu::open_shell_path(&location) {
                     self.toast_error("Не удалось открыть устройство");
@@ -1581,8 +1597,71 @@ impl App {
     }
 
     pub fn open_duplicates(&mut self) {
-        self.dup.root = self.tab().path.clone();
+        if self.phone.open {
+            self.close_phone_view();
+        }
+        if self.dup.scanning {
+            self.dup.open = true;
+            return;
+        }
+        let raw = self.dup.root_input.trim().trim_matches('"').to_string();
+        if raw.is_empty() {
+            self.toast_error("Укажите папку для поиска дубликатов");
+            return;
+        }
+        let path = PathBuf::from(&raw);
+        if !path.is_dir() {
+            self.toast_error(format!("Папка не найдена: {raw}"));
+            return;
+        }
+        self.dup.root = path.clone();
+        self.dup.root_input = path.display().to_string();
+        self.dup.custom_root = true;
         self.dup.open = true;
+        let marker = {
+            let tab = self.tab();
+            (tab.id, tab.path.clone(), tab.computer, tab.network)
+        };
+        self.dup.view_marker = Some(marker);
+        self.start_dup_scan();
+    }
+
+    pub fn close_duplicates_view(&mut self) {
+        if self.dup.scanning {
+            self.dup.cancel.store(true, Ordering::Relaxed);
+            self.dup.scanning = false;
+            self.dup.rx = None;
+            self.dup.cancel = Arc::new(AtomicBool::new(false));
+            self.dup.scanned = Arc::new(AtomicUsize::new(0));
+        }
+        self.dup.open = false;
+        self.dup.view_marker = None;
+    }
+
+    fn sync_dup_state(&mut self) {
+        let (marker, is_folder) = {
+            let tab = self.tab();
+            (
+                (tab.id, tab.path.clone(), tab.computer, tab.network),
+                !tab.computer && !tab.network,
+            )
+        };
+        if self.dup.open {
+            if self.dup.view_marker.as_ref() != Some(&marker) {
+                self.close_duplicates_view();
+            } else {
+                return;
+            }
+        }
+        let changed = self.dup.synced_marker.as_ref() != Some(&marker);
+        self.dup.synced_marker = Some(marker.clone());
+        if changed && !self.dup.custom_root && is_folder && marker.1.is_dir() {
+            self.dup.root = marker.1.clone();
+            self.dup.root_input = marker.1.display().to_string();
+            self.dup.groups.clear();
+            self.dup.checked.clear();
+            self.dup.error = None;
+        }
     }
 
     pub fn start_dup_scan(&mut self) {
@@ -1852,6 +1931,18 @@ impl App {
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
         if ctx.wants_keyboard_input() {
+            return;
+        }
+        if self.dup.open {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.close_duplicates_view();
+            }
+            return;
+        }
+        if self.phone.open {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.close_phone_view();
+            }
             return;
         }
         let computer = self.tab().computer;
@@ -2268,6 +2359,8 @@ impl eframe::App for App {
         self.handle_shortcuts(ctx);
         self.handle_dropped(ctx);
         self.poll_jobs(ctx);
+        self.sync_dup_state();
+        self.sync_phone_state();
 
         self.tabs_bar(ctx);
         self.toolbar(ctx);

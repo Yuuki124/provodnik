@@ -13,7 +13,6 @@ impl App {
         self.network_dialog(ctx);
         self.confirm_dialog(ctx);
         self.properties_window(ctx);
-        self.duplicates_window(ctx);
     }
 
     fn paste_conflict_dialog(&mut self, ctx: &Context) {

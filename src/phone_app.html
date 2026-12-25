@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1b1b">
+<title>Проводник · Обмен с ПК</title>
+<style>
+:root { color-scheme: dark; --bg:#1b1b1b; --panel:#202020; --card:#272727; --input:#2d2d2d; --hover:#343434; --border:#3a3a3a; --text:#f3f3f3; --muted:#a0a0a0; --accent:#0078d4; --accent2:#2b8bd8; --danger:#e86b5a; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 15px; }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+button, input { font: inherit; }
+.hidden { display: none !important; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; }
+.brand-mark { width: 25px; height: 25px; border-radius: 6px; background: linear-gradient(135deg, #f2c14e, #d69e2e); display: inline-flex; align-items: center; justify-content: center; color: #222; font-size: 14px; }
+.conn { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); text-align: right; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #777; flex: 0 0 auto; }
+.dot.ok { background: #3fb950; }
+.dot.err { background: var(--danger); }
+main { width: 100%; max-width: 960px; margin: 0 auto; padding: 12px 12px 30px; }
+.device-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.device-row label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.device-row input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--text); }
+.tabs { display: flex; gap: 6px; margin: 6px 0 12px; }
+.tab { flex: 1; padding: 10px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--muted); cursor: pointer; }
+.tab.active { background: #123a58; border-color: #1d5f8f; color: var(--text); }
+.badge { display: inline-block; min-width: 20px; padding: 1px 5px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 11px; text-align: center; margin-left: 4px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--text); text-decoration: none; cursor: pointer; user-select: none; }
+.btn:active { background: var(--hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { min-height: 34px; padding: 6px 10px; font-size: 13px; }
+.btn:disabled { opacity: .45; pointer-events: none; }
+.path-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.path { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.roots { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.root-chip { flex: 0 0 auto; padding: 6px 10px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
+.upload-row { display: flex; gap: 8px; margin: 6px 0 4px; }
+.upload-row .btn { flex: 1; }
+.status { min-height: 18px; margin: 4px 2px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.status.error { color: var(--danger); }
+.list { display: flex; flex-direction: column; gap: 6px; }
+.item { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); }
+.item.folder { cursor: pointer; }
+.item.folder:active { background: var(--hover); }
+.item-icon { width: 22px; flex: 0 0 auto; text-align: center; color: var(--muted); }
+.item-info { flex: 1; min-width: 0; }
+.item-name { overflow-wrap: anywhere; }
+.item-meta { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+.empty { padding: 28px 16px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; }
+.inbox-head { margin: 2px 2px 8px; color: var(--muted); font-size: 13px; }
+.login { max-width: 420px; margin: 14vh auto 0; padding: 18px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+.login h1 { font-size: 20px; margin: 0 0 8px; }
+.login p { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.4; }
+.login input { width: 100%; padding: 11px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--input); color: var(--text); margin-bottom: 10px; letter-spacing: 2px; }
+.login .btn { width: 100%; }
+.login-msg { min-height: 18px; color: var(--danger); font-size: 12px; margin: 6px 0 0; }
+@media (min-width: 700px) { .list { gap: 8px; } .item { padding: 11px 12px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="brand-mark">П</span> Проводник</div>
+  <div class="conn"><span id="connDot" class="dot"></span><span id="connText">Подключение…</span></div>
+</header>
+
+<section id="login" class="login hidden">
+  <h1>Подключение к ПК</h1>
+  <p>Откройте «Обмен с телефоном» в проводнике на компьютере и введите код подключения. Устройства должны быть в одной сети Wi-Fi.</p>
+  <form id="loginForm">
+    <input id="tokenInput" autocomplete="off" autocapitalize="characters" placeholder="Код подключения" maxlength="32">
+    <button class="btn primary" type="submit">Подключиться</button>
+  </form>
+  <div id="loginMessage" class="login-msg"></div>
+</section>
+
+<main id="app" class="hidden">
+  <div class="device-row">
+    <label for="deviceName">Имя телефона</label>
+    <input id="deviceName" maxlength="64" autocomplete="off">
+  </div>
+  <nav class="tabs">
+    <button id="tabFiles" class="tab active" type="button">Файлы ПК</button>
+    <button id="tabInbox" class="tab" type="button">Входящие с ПК <span id="inboxBadge" class="badge hidden">0</span></button>
+  </nav>
+
+  <section id="filesView">
+    <div class="path-row">
+      <button id="upBtn" class="btn small" type="button">↑</button>
+      <div id="pathText" class="path"></div>
+      <button id="homeBtn" class="btn small" type="button">Старт</button>
+    </div>
+    <div id="roots" class="roots"></div>
+    <div class="upload-row">
+      <label class="btn primary" for="fileInput">Загрузить сюда</label>
+      <input id="fileInput" type="file" multiple hidden>
+      <button id="reloadBtn" class="btn" type="button">Обновить</button>
+    </div>
+    <div id="status" class="status"></div>
+    <div id="entries" class="list"></div>
+  </section>
+
+  <section id="inboxView" class="hidden">
+    <div class="inbox-head">Файлы, отправленные с компьютера</div>
+    <div id="inboxStatus" class="status"></div>
+    <div id="inboxList" class="list"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+
+function randomId() {
+  if (window.crypto && crypto.getRandomValues) {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return String(Date.now()) + Math.random().toString(16).slice(2);
+}
+
+const state = {
+  token: params.get('token') || localStorage.getItem('provodnik_token') || '',
+  deviceId: (() => {
+    let id = localStorage.getItem('provodnik_device_id');
+    if (!id) { id = randomId(); localStorage.setItem('provodnik_device_id', id); }
+    return id;
+  })(),
+  deviceName: localStorage.getItem('provodnik_device_name') || 'Телефон',
+  pcName: '',
+  currentPath: '',
+  parent: null,
+  startDir: '',
+  roots: [],
+  entries: [],
+  inbox: [],
+  tab: 'files',
+  polling: null,
+};
+if (params.get('token')) localStorage.setItem('provodnik_token', state.token);
+
+function setConn(text, ok) {
+  $('connText').textContent = text;
+  const dot = $('connDot');
+  dot.className = 'dot' + (ok === true ? ' ok' : ok === false ? ' err' : '');
+}
+
+function setStatus(text, isError) {
+  const el = $('status');
+  el.textContent = text || '';
+  el.className = 'status' + (isError ? ' error' : '');
+}
+
+function setInboxStatus(text, isError) {
+  const el = $('inboxStatus');
+  el.textContent = text || '';
+  el.className = 'status' + (isError ? ' error' : '');
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '0 Б';
+  if (bytes < 1024) return bytes + ' Б';
+  const units = ['КБ', 'МБ', 'ГБ', 'ТБ'];
+  let value = bytes / 1024;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
+  return (value >= 10 ? value.toFixed(0) : value.toFixed(1)) + ' ' + units[index];
+}
+
+function buildUrl(endpoint, extra) {
+  const url = new URL(endpoint, location.origin);
+  url.searchParams.set('token', state.token);
+  if (extra) {
+    Object.entries(extra).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, value);
+    });
+  }
+  return url;
+}
+
+async function requestJson(endpoint, extra, options) {
+  const res = await fetch(buildUrl(endpoint, extra), options);
+  let data = null;
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok || !data || data.ok === false) {
+    const error = new Error((data && data.error) || ('Ошибка ' + res.status));
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+}
+
+function showLogin(message) {
+  $('login').classList.remove('hidden');
+  $('app').classList.add('hidden');
+  $('loginMessage').textContent = message || '';
+  $('tokenInput').value = state.token || '';
+}
+
+function hideLogin() {
+  $('login').classList.add('hidden');
+  $('app').classList.remove('hidden');
+}
+
+async function hello() {
+  const data = await requestJson('/api/hello', { id: state.deviceId, name: state.deviceName });
+  state.pcName = data.pc_name;
+  state.startDir = data.receive_dir;
+  state.roots = data.roots || [];
+  if (!state.currentPath) state.currentPath = data.receive_dir;
+  $('pcName').textContent = data.pc_name;
+  renderRoots();
+  setConn('Подключено: ' + data.pc_name, true);
+}
+
+function renderRoots() {
+  const container = $('roots');
+  container.textContent = '';
+  state.roots.forEach(root => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'root-chip';
+    chip.textContent = root.name;
+    chip.addEventListener('click', () => loadList(root.path));
+    container.appendChild(chip);
+  });
+}
+
+function renderFiles() {
+  $('pathText').textContent = state.currentPath;
+  $('upBtn').disabled = !state.parent;
+  const container = $('entries');
+  container.textContent = '';
+  if (!state.entries.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'Папка пуста';
+    container.appendChild(empty);
+    return;
+  }
+  state.entries.forEach(entry => {
+    const row = document.createElement('div');
+    row.className = 'item' + (entry.is_dir ? ' folder' : '');
+    const icon = document.createElement('span');
+    icon.className = 'item-icon';
+    icon.textContent = entry.is_dir ? '▸' : '•';
+    const info = document.createElement('div');
+    info.className = 'item-info';
+    const name = document.createElement('div');
+    name.className = 'item-name';
+    name.textContent = entry.name;
+    const meta = document.createElement('div');
+    meta.className = 'item-meta';
+    meta.textContent = entry.is_dir ? 'Папка' : fmtSize(entry.size);
+    info.appendChild(name);
+    info.appendChild(meta);
+    row.appendChild(icon);
+    row.appendChild(info);
+    if (entry.is_dir) {
+      row.addEventListener('click', () => loadList(entry.path));
+    } else {
+      const link = document.createElement('a');
+      link.className = 'btn small';
+      link.textContent = 'Скачать';
+      link.href = buildUrl('/api/download', { path: entry.path }).toString();
+      link.setAttribute('download', entry.name);
+      row.appendChild(link);
+    }
+    container.appendChild(row);
+  });
+}
+
+async function loadList(path) {
+  if (!path) return;
+  setStatus('Загрузка списка…', false);
+  try {
+    const data = await requestJson('/api/list', { path });
+    state.currentPath = data.path;
+    state.parent = data.parent || null;
+    state.entries = data.entries || [];
+    renderFiles();
+    setStatus('', false);
+  } catch (error) {
+    if (error.status === 403) { showLogin('Неверный код подключения'); return; }
+    setStatus(error.message, true);
+  }
+}
+
+function updateBadge() {
+  const badge = $('inboxBadge');
+  const count = state.inbox.length;
+  badge.textContent = String(count);
+  badge.classList.toggle('hidden', count === 0);
+}
+
+function renderInbox() {
+  const container = $('inboxList');
+  container.textContent = '';
+  updateBadge();
+  if (!state.inbox.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'Пока нет файлов, отправленных с компьютера';
+    container.appendChild(empty);
+    return;
+  }
+  state.inbox.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'item';
+    const icon = document.createElement('span');
+    icon.className = 'item-icon';
+    icon.textContent = '↓';
+    const info = document.createElement('div');
+    info.className = 'item-info';
+    const name = document.createElement('div');
+    name.className = 'item-name';
+    name.textContent = item.name;
+    const meta = document.createElement('div');
+    meta.className = 'item-meta';
+    meta.textContent = fmtSize(item.size);
+    info.appendChild(name);
+    info.appendChild(meta);
+    const link = document.createElement('a');
+    link.className = 'btn small primary';
+    link.textContent = 'Скачать';
+    link.href = buildUrl('/api/outbox/file', { id: item.id, device: state.deviceId }).toString();
+    link.setAttribute('download', item.name);
+    link.addEventListener('click', () => {
+      setTimeout(() => refreshInbox(true), 1800);
+    });
+    row.appendChild(icon);
+    row.appendChild(info);
+    row.appendChild(link);
+    container.appendChild(row);
+  });
+}
+
+async function refreshInbox(silent) {
+  try {
+    const data = await requestJson('/api/inbox', { device: state.deviceId });
+    state.inbox = data.items || [];
+    renderInbox();
+    if (!silent) setInboxStatus('', false);
+  } catch (error) {
+    if (error.status === 403) { showLogin('Неверный код подключения'); return; }
+    if (!silent) setInboxStatus(error.message, true);
+  }
+}
+
+async function uploadFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    setStatus('Загрузка ' + (i + 1) + '/' + files.length + ': ' + file.name + ' (' + fmtSize(file.size) + ')…', false);
+    const url = buildUrl('/api/upload', { dir: state.currentPath, name: file.name }).toString();
+    try {
+      const res = await fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      });
+      let data = null;
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok || !data || data.ok === false) {
+        const error = new Error((data && data.error) || ('Ошибка ' + res.status));
+        error.status = res.status;
+        throw error;
+      }
+    } catch (error) {
+      if (error.status === 403) { showLogin('Неверный код подключения'); return; }
+      setStatus('Ошибка загрузки ' + file.name + ': ' + error.message, true);
+      return;
+    }
+  }
+  setStatus('Загрузка завершена', false);
+  await loadList(state.currentPath);
+  setStatus('Файлы загружены в папку ПК', false);
+  setTimeout(() => { if ($('status').textContent === 'Файлы загружены в папку ПК') setStatus('', false); }, 3500);
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  $('tabFiles').classList.toggle('active', tab === 'files');
+  $('tabInbox').classList.toggle('active', tab === 'inbox');
+  $('filesView').classList.toggle('hidden', tab !== 'files');
+  $('inboxView').classList.toggle('hidden', tab !== 'inbox');
+  if (tab === 'inbox') refreshInbox(false);
+}
+
+function startPolling() {
+  if (state.polling) return;
+  state.polling = setInterval(async () => {
+    if (!state.token) return;
+    try {
+      await hello();
+      if (state.tab === 'inbox') await refreshInbox(true);
+    } catch (error) {
+      if (error.status === 403) { showLogin('Неверный код подключения'); return; }
+      setConn('Нет связи с ПК', false);
+    }
+  }, 3000);
+}
+
+async function start() {
+  if (!state.token) { showLogin(''); return; }
+  hideLogin();
+  setConn('Подключение…', null);
+  $('deviceName').value = state.deviceName;
+  try {
+    await hello();
+    await loadList(state.startDir || state.currentPath);
+    await refreshInbox(true);
+    startPolling();
+  } catch (error) {
+    if (error.status === 403) { showLogin('Неверный код подключения'); return; }
+    setConn('Нет связи с ПК', false);
+    setStatus(error.message, true);
+    startPolling();
+  }
+}
+
+$('loginForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const token = $('tokenInput').value.trim();
+  if (!token) return;
+  state.token = token;
+  localStorage.setItem('provodnik_token', token);
+  state.currentPath = '';
+  $('loginMessage').textContent = '';
+  start();
+});
+$('upBtn').addEventListener('click', () => { if (state.parent) loadList(state.parent); });
+$('homeBtn').addEventListener('click', () => { if (state.startDir) loadList(state.startDir); });
+$('reloadBtn').addEventListener('click', () => loadList(state.currentPath));
+$('fileInput').addEventListener('change', event => {
+  uploadFiles(event.target.files);
+  event.target.value = '';
+});
+$('deviceName').addEventListener('change', event => {
+  const name = event.target.value.trim() || 'Телефон';
+  state.deviceName = name;
+  event.target.value = name;
+  localStorage.setItem('provodnik_device_name', name);
+  hello().catch(() => {});
+});
+$('tabFiles').addEventListener('click', () => switchTab('files'));
+$('tabInbox').addEventListener('click', () => switchTab('inbox'));
+
+start();
+</script>
+</body>
+</html>
