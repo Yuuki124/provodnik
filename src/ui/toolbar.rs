@@ -21,6 +21,7 @@ impl App {
                 bottom: 6,
             });
         let mut nav_error: Option<String> = None;
+        let mut nav_path: Option<PathBuf> = None;
         let mut refresh_drives = false;
         let mut refresh_network = false;
         let hidden = self.show_hidden;
@@ -89,8 +90,7 @@ impl App {
                             } else if unavailable_drives.iter().any(|drive| drive == &path) {
                                 nav_error = Some(format!("Диск недоступен: {}", tab.address));
                             } else if path.exists() {
-                                let hidden = self.show_hidden;
-                                tab.navigate(path, hidden);
+                                nav_path = Some(path);
                             } else {
                                 nav_error = Some(format!("Путь не найден: {}", tab.address));
                             }
@@ -165,6 +165,11 @@ impl App {
         if let Some(error) = nav_error {
             self.toast_error(error);
         }
+        if let Some(path) = nav_path {
+            self.note_recent(path.clone());
+            let hidden = self.show_hidden;
+            self.tab_mut().navigate(path, hidden);
+        }
         if refresh_drives {
             self.refresh_drives();
         }
@@ -193,7 +198,7 @@ impl App {
         let mut show_update = false;
         let mut hidden_changed = false;
         let mut preview_toggle = false;
-        let mut open_dups = false;
+        let mut search_dups = false;
         let mut pick_dup_folder = false;
         let mut dup_path = self.dup.root_input.clone();
         let dup_scanning = self.dup.scanning;
@@ -264,101 +269,72 @@ impl App {
                     ui.add_space(4.0);
                     ui.separator();
                     ui.add_space(4.0);
-                    if flat_button(ui, "Дубликаты", !dup_scanning).clicked() {
-                        open_dups = true;
-                    }
                     ui.add_space(2.0);
                     let remaining = ui.available_width();
-                    let path_w = (remaining - 340.0).clamp(80.0, 230.0);
-                    ui.add_enabled_ui(!dup_scanning, |ui| {
-                        ui.add_sized(
-                            [path_w, 26.0],
-                            egui::TextEdit::singleline(&mut dup_path)
-                                .hint_text("Папка для поиска дублей")
-                                .font(TextStyle::Body)
-                                .margin(Margin::symmetric(8, 4)),
-                        );
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("…").size(14.0))
-                                    .min_size(egui::vec2(28.0, 26.0)),
-                            )
-                            .on_hover_text("Выбрать папку для поиска дубликатов")
-                            .clicked()
-                        {
-                            pick_dup_folder = true;
-                        }
+                    let path_w = (remaining - 428.0).clamp(140.0, 280.0);
+                    let search_enabled = !dup_scanning;
+                    let field_frame = egui::Frame::NONE
+                        .fill(if search_enabled { p.input } else { p.card })
+                        .stroke(Stroke::new(1.0_f32, p.border))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin {
+                            left: 6,
+                            right: 2,
+                            top: 1,
+                            bottom: 1,
+                        });
+                    ui.add_enabled_ui(search_enabled, |ui| {
+                        field_frame.show(ui, |ui| {
+                            ui.set_width(path_w - 10.0);
+                            ui.set_height(24.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let edit_w = (path_w - 10.0 - 26.0).max(40.0);
+                                let edit = ui.add_sized(
+                                    [edit_w, 24.0],
+                                    egui::TextEdit::singleline(&mut dup_path)
+                                        .hint_text("Путь к папке для дублей")
+                                        .font(TextStyle::Body)
+                                        .frame(false)
+                                        .margin(Margin::symmetric(4, 3)),
+                                );
+                                if edit.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
+                                    search_dups = true;
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("…").size(14.0))
+                                            .frame(false)
+                                            .min_size(egui::vec2(24.0, 24.0)),
+                                    )
+                                    .on_hover_text("Выбрать папку для поиска дубликатов")
+                                    .clicked()
+                                {
+                                    pick_dup_folder = true;
+                                }
+                            });
+                        });
                     });
+                    if ui
+                        .add_enabled(
+                            search_enabled,
+                            egui::Button::new(
+                                RichText::new("Поиск").size(11.5).color(p.on_accent),
+                            )
+                            .fill(p.accent)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(egui::vec2(62.0, 26.0)),
+                        )
+                        .on_hover_text("Найти дубликаты в указанной папке")
+                        .clicked()
+                    {
+                        search_dups = true;
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if flat_button(
-                            ui,
-                            if show_preview {
-                                "Скрыть просмотр"
-                            } else {
-                                "Просмотр"
-                            },
-                            true,
-                        )
-                        .clicked()
-                        {
-                            preview_toggle = true;
-                        }
-
-                        ui.menu_button(RichText::new("Вид").size(13.0), |ui| {
-                            for view in ViewMode::ALL {
-                                if ui
-                                    .selectable_label(tab_view == view, view.label())
-                                    .clicked()
-                                {
-                                    new_view = view;
-                                    ui.close_menu();
-                                }
-                            }
-                            ui.separator();
-                            ui.menu_button("Сортировка", |ui| {
-                                for key in SortKey::ALL {
-                                    if ui
-                                        .selectable_label(tab_sort == key, key.label())
-                                        .clicked()
-                                    {
-                                        new_sort = key;
-                                        ui.close_menu();
-                                    }
-                                }
-                                ui.separator();
-                                if ui
-                                    .selectable_label(tab_asc, "По возрастанию")
-                                    .clicked()
-                                {
-                                    new_asc = true;
-                                    ui.close_menu();
-                                }
-                                if ui
-                                    .selectable_label(!tab_asc, "По убыванию")
-                                    .clicked()
-                                {
-                                    new_asc = false;
-                                    ui.close_menu();
-                                }
-                            });
-                            ui.menu_button("Группировка", |ui| {
-                                for key in GroupKey::ALL {
-                                    if ui
-                                        .selectable_label(tab_group == key, key.label())
-                                        .clicked()
-                                    {
-                                        new_group = key;
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            if ui.checkbox(&mut new_hidden, "Скрытые файлы").changed() {
-                                hidden_changed = true;
-                            }
-                        });
-
                         ui.menu_button(RichText::new("Меню").size(13.0), |ui| {
                             ui.set_min_width(280.0);
                             ui.label(RichText::new("Тема").size(11.0).color(p.muted));
@@ -489,6 +465,74 @@ impl App {
                             }
                         });
 
+                        if flat_button(
+                            ui,
+                            if show_preview {
+                                "Скрыть просмотр"
+                            } else {
+                                "Просмотр"
+                            },
+                            true,
+                        )
+                        .clicked()
+                        {
+                            preview_toggle = true;
+                        }
+
+                        ui.menu_button(RichText::new("Вид").size(13.0), |ui| {
+                            for view in ViewMode::ALL {
+                                if ui
+                                    .selectable_label(tab_view == view, view.label())
+                                    .clicked()
+                                {
+                                    new_view = view;
+                                    ui.close_menu();
+                                }
+                            }
+                            ui.separator();
+                            ui.menu_button("Сортировка", |ui| {
+                                for key in SortKey::ALL {
+                                    if ui
+                                        .selectable_label(tab_sort == key, key.label())
+                                        .clicked()
+                                    {
+                                        new_sort = key;
+                                        ui.close_menu();
+                                    }
+                                }
+                                ui.separator();
+                                if ui
+                                    .selectable_label(tab_asc, "По возрастанию")
+                                    .clicked()
+                                {
+                                    new_asc = true;
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .selectable_label(!tab_asc, "По убыванию")
+                                    .clicked()
+                                {
+                                    new_asc = false;
+                                    ui.close_menu();
+                                }
+                            });
+                            ui.menu_button("Группировка", |ui| {
+                                for key in GroupKey::ALL {
+                                    if ui
+                                        .selectable_label(tab_group == key, key.label())
+                                        .clicked()
+                                    {
+                                        new_group = key;
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                            ui.separator();
+                            if ui.checkbox(&mut new_hidden, "Скрытые файлы").changed() {
+                                hidden_changed = true;
+                            }
+                        });
+
                         if flat_button(ui, "Свойства", single_action).clicked() {
                             pending.push(Action::Properties(selection[0].clone()));
                         }
@@ -501,18 +545,13 @@ impl App {
             self.dup.custom_root = true;
         }
         if pick_dup_folder {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_directory(&self.dup.root)
-                .pick_folder()
-            {
-                let text = folder.display().to_string();
-                self.dup.root = folder;
-                self.dup.root_input = text;
-                self.dup.custom_root = true;
-                self.dup.groups.clear();
-                self.dup.checked.clear();
-                self.dup.error = None;
-            }
+            let typed = PathBuf::from(self.dup.root_input.trim().trim_matches('"'));
+            let start = if typed.is_dir() {
+                typed
+            } else {
+                self.dup.root.clone()
+            };
+            self.open_folder_picker(start);
         }
         if hidden_changed {
             self.show_hidden = new_hidden;
@@ -545,7 +584,7 @@ impl App {
         if preview_toggle {
             self.show_preview = !self.show_preview;
         }
-        if open_dups {
+        if search_dups {
             self.open_duplicates();
         }
         if let Some(mode) = theme_change {

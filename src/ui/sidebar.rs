@@ -1,12 +1,12 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Context, Id, Response, Sense, Ui};
 use egui::{Align2, CornerRadius, FontId, Rect, RichText, Stroke};
 
 use crate::app::{Action, App};
-use crate::model::{DriveInfo, DriveKind, FileKind, QuickLink};
+use crate::model::{DriveInfo, DriveKind, FileKind, QuickIcon, QuickLink};
 use crate::theme::{self, Palette};
-use crate::ui::{drop_copy_modifiers, drop_highlight, icons, prepare_menu};
+use crate::ui::{close_cross, drop_copy_modifiers, drop_highlight, icons, prepare_menu};
 
 impl App {
     pub fn sidebar(&mut self, ctx: &Context) {
@@ -20,6 +20,14 @@ impl App {
                 bottom: 10,
             });
         let quick = self.quick.clone();
+        let quick_expanded = self.quick_expanded;
+        let recent_visible: Vec<PathBuf> = self
+            .recent
+            .iter()
+            .filter(|path| path.exists())
+            .take(5)
+            .cloned()
+            .collect();
         let drives = self.drives.clone();
         let current = self.tab().path.clone();
         let is_network = self.tab().network;
@@ -44,10 +52,11 @@ impl App {
         let mut open_computer_tab = false;
         let mut open_network = false;
         let mut open_network_tab = false;
+        let mut toggle_quick = false;
         let mut toggle_computer = false;
-        let mut open_dups = false;
         let mut open_phone = false;
         let mut toggle_networks = false;
+        let mut remove_recent: Option<PathBuf> = None;
         let mut blocked: Option<String> = None;
         let mut actions: Vec<Action> = Vec::new();
         let pinned_paths = self.pinned.clone();
@@ -62,78 +71,137 @@ impl App {
             .width_range(196.0..=340.0)
             .frame(frame)
             .show(ctx, |ui| {
-                let max_height = (ui.available_height() - 86.0).max(96.0);
+                let max_height = (ui.available_height() - 54.0).max(96.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .max_height(max_height)
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("БЫСТРЫЙ ДОСТУП").size(10.0).color(p.muted),
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let header = collapsible_header(
+                            ui,
+                            "БЫСТРЫЙ ДОСТУП",
+                            quick_expanded,
+                            &p,
                         );
-                        ui.add_space(4.0);
-                        for link in &quick {
-                            let is_file = link.path.is_file();
-                            let selected = is_folder && link.path == current;
-                            let resp = sidebar_item(ui, link, selected, &p);
-                            if resp.clicked() {
-                                if is_file {
-                                    actions.push(Action::Open(link.path.clone()));
-                                } else {
-                                    goto = Some(link.path.clone());
-                                }
-                            }
-                            if resp.middle_clicked() && !is_file {
-                                new_tab = Some(link.path.clone());
-                            }
-                            resp.context_menu(|ui| {
-                                prepare_menu(ui);
-                                if ui.button("Открыть").clicked() {
+                        if header.clicked() {
+                            toggle_quick = true;
+                        }
+                        if quick_expanded {
+                            ui.add_space(2.0);
+                            for link in &quick {
+                                let is_file = link.path.is_file();
+                                let selected = is_folder && link.path == current;
+                                let resp = sidebar_item(ui, link, selected, &p);
+                                if resp.clicked() {
                                     if is_file {
                                         actions.push(Action::Open(link.path.clone()));
                                     } else {
                                         goto = Some(link.path.clone());
                                     }
-                                    ui.close_menu();
                                 }
-                                if !is_file
-                                    && ui.button("Открыть в новой вкладке").clicked()
-                                {
+                                if resp.middle_clicked() && !is_file {
                                     new_tab = Some(link.path.clone());
-                                    ui.close_menu();
                                 }
-                                ui.separator();
-                                if ui.button("Копировать путь").clicked() {
-                                    actions.push(Action::CopyPath(link.path.clone()));
-                                    ui.close_menu();
-                                }
-                                if ui.button("Свойства").clicked() {
-                                    actions.push(Action::Properties(link.path.clone()));
-                                    ui.close_menu();
-                                }
-                                if pinned_paths.contains(&link.path)
-                                    && ui
-                                        .button("Открепить от панели быстрого доступа")
-                                        .clicked()
-                                {
-                                    actions.push(Action::Unpin(link.path.clone()));
-                                    ui.close_menu();
-                                }
-                            });
-                            if let Some(paths) = &drag_paths {
-                                if !is_file
-                                    && link.path.is_dir()
-                                    && ui.rect_contains_pointer(resp.rect)
-                                {
-                                    drop_highlight(ui, resp.rect, p.accent);
-                                    if ui.input(|i| i.pointer.any_released()) {
-                                        let copy = drop_copy_modifiers(ui, paths, &link.path);
-                                        actions.push(Action::DropFiles {
-                                            paths: paths.clone(),
-                                            dest: link.path.clone(),
-                                            copy,
-                                        });
+                                resp.context_menu(|ui| {
+                                    prepare_menu(ui);
+                                    if ui.button("Открыть").clicked() {
+                                        if is_file {
+                                            actions.push(Action::Open(link.path.clone()));
+                                        } else {
+                                            goto = Some(link.path.clone());
+                                        }
+                                        ui.close_menu();
+                                    }
+                                    if !is_file
+                                        && ui.button("Открыть в новой вкладке").clicked()
+                                    {
+                                        new_tab = Some(link.path.clone());
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Копировать путь").clicked() {
+                                        actions.push(Action::CopyPath(link.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Свойства").clicked() {
+                                        actions.push(Action::Properties(link.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if pinned_paths.contains(&link.path)
+                                        && ui
+                                            .button("Открепить от панели быстрого доступа")
+                                            .clicked()
+                                    {
+                                        actions.push(Action::Unpin(link.path.clone()));
+                                        ui.close_menu();
+                                    }
+                                });
+                                if let Some(paths) = &drag_paths {
+                                    if !is_file
+                                        && link.path.is_dir()
+                                        && ui.rect_contains_pointer(resp.rect)
+                                    {
+                                        drop_highlight(ui, resp.rect, p.accent);
+                                        if ui.input(|i| i.pointer.any_released()) {
+                                            let copy =
+                                                drop_copy_modifiers(ui, paths, &link.path);
+                                            actions.push(Action::DropFiles {
+                                                paths: paths.clone(),
+                                                dest: link.path.clone(),
+                                                copy,
+                                            });
+                                        }
                                     }
                                 }
+                            }
+                        }
+
+                        ui.add_space(8.0);
+                        section_label(ui, "НЕДАВНЕЕ", &p);
+                        ui.add_space(2.0);
+                        if recent_visible.is_empty() {
+                            ui.label(RichText::new("Пока пусто").size(10.5).color(p.muted));
+                        } else {
+                            for path in &recent_visible {
+                                let is_file = path.is_file();
+                                let selected = is_folder
+                                    && !is_file
+                                    && crate::fs::same_path(path, &current);
+                                let (resp, remove) = recent_item(ui, path, selected, &p);
+                                if remove {
+                                    remove_recent = Some(path.clone());
+                                } else if resp.clicked() {
+                                    if is_file {
+                                        actions.push(Action::Open(path.clone()));
+                                    } else {
+                                        goto = Some(path.clone());
+                                    }
+                                }
+                                if !remove && resp.middle_clicked() && !is_file {
+                                    new_tab = Some(path.clone());
+                                }
+                                resp.context_menu(|ui| {
+                                    prepare_menu(ui);
+                                    if ui.button("Открыть").clicked() {
+                                        if is_file {
+                                            actions.push(Action::Open(path.clone()));
+                                        } else {
+                                            goto = Some(path.clone());
+                                        }
+                                        ui.close_menu();
+                                    }
+                                    if !is_file
+                                        && ui.button("Открыть в новой вкладке").clicked()
+                                    {
+                                        new_tab = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Удалить из недавних").clicked() {
+                                        remove_recent = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                });
                             }
                         }
 
@@ -357,17 +425,6 @@ impl App {
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.add_space(2.0);
-                    let resp = ui.add(
-                        egui::Button::new(RichText::new("Поиск дубликатов").size(12.0))
-                            .fill(p.card)
-                            .stroke(Stroke::new(1.0_f32, p.border))
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(egui::vec2(ui.available_width(), 28.0)),
-                    );
-                    if resp.clicked() {
-                        open_dups = true;
-                    }
-                    ui.add_space(2.0);
                     let resp_phone = ui.add(
                         egui::Button::new(RichText::new("Обмен с телефоном").size(12.0))
                             .fill(p.card)
@@ -381,6 +438,12 @@ impl App {
                 });
             });
 
+        if toggle_quick {
+            self.quick_expanded = !self.quick_expanded;
+        }
+        if let Some(path) = remove_recent {
+            self.remove_recent(&path);
+        }
         if toggle_computer {
             self.this_pc_expanded = !self.this_pc_expanded;
         }
@@ -403,17 +466,16 @@ impl App {
             self.refresh_network();
         }
         if let Some(path) = goto {
+            self.note_recent(path.clone());
             let hidden = self.show_hidden;
             self.tab_mut().navigate(path, hidden);
         }
         if let Some(path) = new_tab {
+            self.note_recent(path.clone());
             self.add_tab(path);
         }
         if open_computer_tab {
             self.add_computer_tab();
-        }
-        if open_dups {
-            self.open_duplicates();
         }
         if open_phone {
             self.open_phone_view();
@@ -425,6 +487,144 @@ impl App {
             self.toast_error(format!("{name}: диск недоступен"));
         }
     }
+}
+
+fn collapsible_header(
+    ui: &mut Ui,
+    label: &str,
+    expanded: bool,
+    p: &Palette,
+) -> Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(5), p.hover);
+    }
+    let center = egui::pos2(rect.left() + 9.0, rect.center().y);
+    let stroke = Stroke::new(1.2_f32, p.muted);
+    if expanded {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x - 3.5, center.y - 1.5),
+                egui::pos2(center.x, center.y + 2.0),
+            ],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x, center.y + 2.0),
+                egui::pos2(center.x + 3.5, center.y - 1.5),
+            ],
+            stroke,
+        );
+    } else {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x - 1.5, center.y - 3.5),
+                egui::pos2(center.x + 2.0, center.y),
+            ],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x + 2.0, center.y),
+                egui::pos2(center.x - 1.5, center.y + 3.5),
+            ],
+            stroke,
+        );
+    }
+    ui.painter().text(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(10.0),
+        p.muted,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn section_label(ui: &mut Ui, label: &str, p: &Palette) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 22.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.painter().text(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(10.0),
+        p.muted,
+    );
+}
+
+fn recent_item(
+    ui: &mut Ui,
+    path: &Path,
+    selected: bool,
+    p: &Palette,
+) -> (Response, bool) {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 31.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return (resp, false);
+    }
+    paint_row_bg(ui, rect, resp.hovered(), selected, p);
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    if path.is_dir() {
+        icons::quick_icon(
+            ui.painter(),
+            icon_rect,
+            QuickIcon::Folder,
+            if selected { p.accent_text } else { p.muted },
+            p,
+        );
+    } else {
+        let ext = path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        icons::entry_icon(ui.painter(), icon_rect, FileKind::from_ext(&ext), p);
+    }
+    let delete_rect = Rect::from_center_size(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        egui::vec2(24.0, 24.0),
+    );
+    let label = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.display().to_string());
+    let text_left = rect.left() + 38.0;
+    let text_clip = Rect::from_min_max(
+        egui::pos2(text_left, rect.top()),
+        egui::pos2(delete_rect.left() - 2.0, rect.bottom()),
+    );
+    ui.painter().with_clip_rect(text_clip).text(
+        egui::pos2(text_left, rect.center().y),
+        Align2::LEFT_CENTER,
+        fit_text(&label, text_clip.width().max(20.0)),
+        FontId::proportional(12.5),
+        p.text,
+    );
+    let del_resp = ui.interact(delete_rect, Id::new(("mt-recent-del", path)), Sense::click());
+    if del_resp.hovered() {
+        ui.painter()
+            .rect_filled(delete_rect, CornerRadius::same(4), p.hover);
+    }
+    close_cross(
+        ui,
+        delete_rect,
+        if del_resp.hovered() { p.text } else { p.muted },
+    );
+    let resp = resp.on_hover_text(path.display().to_string());
+    (resp, del_resp.clicked())
 }
 
 fn computer_node(ui: &mut Ui, p: &Palette, selected: bool, expanded: bool) -> (Response, bool) {

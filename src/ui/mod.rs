@@ -9,6 +9,7 @@ use crate::theme;
 
 pub mod dialogs;
 pub mod duplicates;
+pub mod folder_picker;
 pub mod icons;
 pub mod list;
 pub mod phone;

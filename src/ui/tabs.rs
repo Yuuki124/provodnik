@@ -7,7 +7,7 @@ use crate::theme;
 use crate::ui::{close_cross, icons};
 
 const BAR_HEIGHT: f32 = 40.0;
-const BRAND_WIDTH: f32 = 112.0;
+const BRAND_WIDTH: f32 = 42.0;
 const PLUS_WIDTH: f32 = 30.0;
 const CAPTION_WIDTH: f32 = 46.0;
 const MIN_DRAG_WIDTH: f32 = 44.0;
@@ -122,13 +122,6 @@ impl App {
                     vec2(16.0, 16.0),
                 );
                 icons::entry_icon(ui.painter(), icon_rect, FileKind::Folder, &p);
-                ui.painter().text(
-                    pos2(icon_rect.right() + 7.0, brand_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "Проводник",
-                    FontId::proportional(13.0),
-                    p.text,
-                );
                 ui.painter().line_segment(
                     [
                         pos2(brand_rect.right() - 2.0, brand_rect.center().y - 9.0),

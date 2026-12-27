@@ -18,6 +18,7 @@ use crate::ole_drag;
 use crate::phone_link::PhoneState;
 use crate::shell_menu;
 use crate::theme::{self, ThemeMode};
+use crate::ui::folder_picker::FolderPickerState;
 use crate::update::UpdateState;
 
 pub struct SearchJob {
@@ -525,6 +526,8 @@ pub struct App {
     pub show_hidden: bool,
     pub show_preview: bool,
     pub quick: Vec<QuickLink>,
+    pub quick_expanded: bool,
+    pub recent: Vec<PathBuf>,
     pub pinned: Vec<PathBuf>,
     pub drives: Vec<DriveInfo>,
     pub drives_rx: Option<Receiver<Vec<DriveInfo>>>,
@@ -554,6 +557,7 @@ pub struct App {
     pub toast: Option<Toast>,
     pub preview: PreviewCache,
     pub dup: DupState,
+    pub folder_picker: Option<FolderPickerState>,
     pub phone: PhoneState,
     pub update: UpdateState,
     pub tab_rects: Vec<(u64, egui::Rect)>,
@@ -608,6 +612,7 @@ impl App {
         }
         let receive_dir = home.join("Downloads").join("Provodnik");
         let phone = PhoneState::start(receive_dir, ctx);
+        let recent = fs::load_recent();
         let mut app = Self {
             tabs,
             active: 0,
@@ -618,6 +623,8 @@ impl App {
             show_hidden: false,
             show_preview: true,
             quick,
+            quick_expanded: true,
+            recent,
             pinned,
             drives: fs::drive_roots(),
             drives_rx: None,
@@ -650,6 +657,7 @@ impl App {
                 data: PreviewData::Empty,
             },
             dup: DupState::new(dup_root),
+            folder_picker: None,
             phone,
             update: UpdateState::new(),
             tab_rects: Vec::new(),
@@ -724,6 +732,21 @@ impl App {
         }
     }
 
+    pub fn note_recent(&mut self, path: PathBuf) {
+        if path.as_os_str().is_empty() || !path.exists() {
+            return;
+        }
+        self.recent.retain(|existing| !fs::same_path(existing, &path));
+        self.recent.insert(0, path);
+        self.recent.truncate(20);
+        fs::save_recent(&self.recent);
+    }
+
+    pub fn remove_recent(&mut self, path: &Path) {
+        self.recent.retain(|existing| !fs::same_path(existing, path));
+        fs::save_recent(&self.recent);
+    }
+
     pub fn set_theme(&mut self, ctx: &Context, mode: ThemeMode) {
         self.mode = mode;
         theme::apply(ctx, mode, self.accent);
@@ -765,6 +788,7 @@ impl App {
         {
             if let Some(target) = fs::resolve_shortcut(&path) {
                 if target.is_dir() {
+                    self.note_recent(target.clone());
                     let hidden = self.show_hidden;
                     self.tab_mut().navigate(target, hidden);
                     return;
@@ -772,17 +796,26 @@ impl App {
             }
         }
         if path.is_dir() {
+            self.note_recent(path.clone());
             let hidden = self.show_hidden;
             self.tab_mut().navigate(path, hidden);
-        } else if let Err(err) = opener::open(&path) {
-            self.toast_error(format!("Не удалось открыть: {err}"));
+        } else {
+            match opener::open(&path) {
+                Ok(()) => self.note_recent(path),
+                Err(err) => self.toast_error(format!("Не удалось открыть: {err}")),
+            }
         }
     }
 
     pub fn apply_action(&mut self, ctx: &Context, action: Action) {
         match action {
             Action::Open(path) => self.open_path(path),
-            Action::OpenNewTab(path) => self.add_tab(path),
+            Action::OpenNewTab(path) => {
+                if path.is_dir() {
+                    self.note_recent(path.clone());
+                }
+                self.add_tab(path);
+            }
             Action::Copy(paths) => self.copy_to_clipboard(paths, false),
             Action::Cut(paths) => self.copy_to_clipboard(paths, true),
             Action::Paste(dest) => self.paste_into(dest),

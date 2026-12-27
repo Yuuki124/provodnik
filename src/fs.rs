@@ -140,6 +140,43 @@ pub fn save_pinned(paths: &[PathBuf]) {
     let _ = fs::write(store, lines.join("\n"));
 }
 
+pub fn recent_store() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(|base| PathBuf::from(base).join("provodnik").join("recent.txt"))
+}
+
+pub fn load_recent() -> Vec<PathBuf> {
+    let Some(store) = recent_store() else {
+        return Vec::new();
+    };
+    let Ok(text) = fs::read_to_string(store) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let path = PathBuf::from(line);
+        if !path.exists() || paths.iter().any(|existing| same_path(existing, &path)) {
+            continue;
+        }
+        paths.push(path);
+        if paths.len() >= 20 {
+            break;
+        }
+    }
+    paths
+}
+
+pub fn save_recent(paths: &[PathBuf]) {
+    let Some(store) = recent_store() else {
+        return;
+    };
+    if let Some(parent) = store.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let lines: Vec<String> = paths.iter().map(|path| path.display().to_string()).collect();
+    let _ = fs::write(store, lines.join("\n"));
+}
+
 pub fn quick_links() -> Vec<QuickLink> {
     let home = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)

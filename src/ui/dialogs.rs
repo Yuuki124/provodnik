@@ -14,6 +14,7 @@ impl App {
         self.confirm_dialog(ctx);
         self.properties_window(ctx);
         self.update_dialog(ctx);
+        self.folder_picker_dialog(ctx);
     }
 
     fn paste_conflict_dialog(&mut self, ctx: &Context) {
