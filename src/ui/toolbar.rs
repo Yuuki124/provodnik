@@ -228,9 +228,12 @@ impl App {
         let tab_asc = tab.asc;
         let tab_group = tab.group;
         let is_computer = tab.computer;
+        let tab_network = tab.network;
+        let folder_path = tab.path.clone();
         let can_file_action = !is_computer && !dup_open;
         let has_selection_action = has_selection && can_file_action;
         let single_action = single_file && can_file_action;
+        let properties_enabled = !dup_open && !tab_network;
 
         egui::TopBottomPanel::top("mt-commands")
             .frame(frame)
@@ -574,8 +577,14 @@ impl App {
                             }
                         });
 
-                        if flat_button(ui, "Свойства", single_action).clicked() {
-                            pending.push(Action::Properties(selection[0].clone()));
+                        if flat_button(ui, "Свойства", properties_enabled).clicked() {
+                            if is_computer {
+                                pending.push(Action::ComputerProperties);
+                            } else if let Some(path) = selection.first() {
+                                pending.push(Action::Properties(path.clone()));
+                            } else {
+                                pending.push(Action::Properties(folder_path.clone()));
+                            }
                         }
                     });
                 });
