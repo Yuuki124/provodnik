@@ -329,10 +329,15 @@ impl App {
         let Some(start) = origin else {
             return;
         };
+        let base_selection = self
+            .marquee_base
+            .clone()
+            .unwrap_or_else(|| self.tab().selection.clone());
         self.marquee = Some(Marquee {
             start,
             current: latest.unwrap_or(start),
             additive,
+            base_selection,
         });
     }
 
@@ -492,7 +497,7 @@ impl App {
         // берут блокировку контекста (drag_started_by/dragged_by) — это дедлок.
         let (pressed_bg, drag_started, primary_drag, released_now) = ui.input(|i| {
             (
-                i.pointer.any_pressed() && bg.is_pointer_button_down_on(),
+                i.pointer.primary_pressed() && bg.is_pointer_button_down_on(),
                 bg.drag_started(),
                 i.pointer.primary_down() || i.pointer.primary_released(),
                 i.pointer.any_released(),
@@ -501,13 +506,32 @@ impl App {
         if pressed_bg {
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
                 let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+                let previous_selection = self.tab().selection.clone();
+                if !additive {
+                    let tab = self.tab_mut();
+                    tab.selection.clear();
+                    tab.anchor = None;
+                    tab.last_selected = None;
+                }
+                self.marquee_base = Some(previous_selection);
                 self.marquee_press = Some((pos, additive));
             }
         } else if released_now && self.marquee.is_none() {
             self.marquee_press = None;
+            self.marquee_base = None;
         }
         if drag_started && primary_drag {
             self.start_marquee(ui, self.marquee_press.is_some());
+        }
+        let bg_clicked = bg.clicked()
+            && ui.input(|i| !(i.modifiers.ctrl || i.modifiers.shift));
+        if bg_clicked && self.marquee.is_none() {
+            let tab = self.tab_mut();
+            tab.selection.clear();
+            tab.anchor = None;
+            tab.last_selected = None;
+            self.marquee_press = None;
+            self.marquee_base = None;
         }
 
         let mut marquee_targets: Vec<(PathBuf, Rect)> = Vec::new();
@@ -618,7 +642,7 @@ impl App {
         // берут блокировку контекста (drag_started_by/dragged_by) — это дедлок.
         let (pressed_bg, drag_started, primary_drag, released_now) = ui.input(|i| {
             (
-                i.pointer.any_pressed() && bg.is_pointer_button_down_on(),
+                i.pointer.primary_pressed() && bg.is_pointer_button_down_on(),
                 bg.drag_started(),
                 i.pointer.primary_down() || i.pointer.primary_released(),
                 i.pointer.any_released(),
@@ -627,13 +651,32 @@ impl App {
         if pressed_bg {
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
                 let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+                let previous_selection = self.tab().selection.clone();
+                if !additive {
+                    let tab = self.tab_mut();
+                    tab.selection.clear();
+                    tab.anchor = None;
+                    tab.last_selected = None;
+                }
+                self.marquee_base = Some(previous_selection);
                 self.marquee_press = Some((pos, additive));
             }
         } else if released_now && self.marquee.is_none() {
             self.marquee_press = None;
+            self.marquee_base = None;
         }
         if drag_started && primary_drag {
             self.start_marquee(ui, self.marquee_press.is_some());
+        }
+        let bg_clicked = bg.clicked()
+            && ui.input(|i| !(i.modifiers.ctrl || i.modifiers.shift));
+        if bg_clicked && self.marquee.is_none() {
+            let tab = self.tab_mut();
+            tab.selection.clear();
+            tab.anchor = None;
+            tab.last_selected = None;
+            self.marquee_press = None;
+            self.marquee_base = None;
         }
         let cut_list: Vec<PathBuf> = self
             .clipboard

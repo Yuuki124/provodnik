@@ -9,6 +9,13 @@ use crate::app::App;
 
 pub const REPO_URL: &str = "https://github.com/Yuuki124/provodnik";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_CHANGES: &str = "\
+- Кнопка «Меню» заменена иконкой шестерёнки, которая открывает окно «Настройки» с категориями «Тема и акцент», «Начальная папка» и «Обновления».
+- Выбор темы и акцентного цвета сохраняется между запусками.
+- Добавлен выбор начальной папки, которая открывается при запуске Проводника; можно вернуть значение по умолчанию.
+- В настройках доступны проверка обновлений, список изменений и ссылка на репозиторий GitHub.
+- При выделении рамкой файлы подсвечиваются сразу вместе с областью выделения, как в Проводнике Windows.
+- Клик левой кнопкой мыши по пустому месту снимает всё выделение; Esc отменяет выделение рамкой и возвращает предыдущее выделение.";
 const RELEASES_API: &str =
     "https://api.github.com/repos/Yuuki124/provodnik/releases?per_page=10";
 const DOWNLOAD_PREFIX: &str = "https://github.com/Yuuki124/provodnik/releases/download/";

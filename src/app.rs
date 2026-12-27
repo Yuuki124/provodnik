@@ -19,6 +19,7 @@ use crate::phone_link::PhoneState;
 use crate::shell_menu;
 use crate::theme::{self, ThemeMode};
 use crate::ui::folder_picker::FolderPickerState;
+use crate::ui::settings::SettingsState;
 use crate::update::UpdateState;
 
 pub struct SearchJob {
@@ -315,6 +316,7 @@ pub struct Marquee {
     pub start: egui::Pos2,
     pub current: egui::Pos2,
     pub additive: bool,
+    pub base_selection: BTreeSet<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -523,6 +525,8 @@ pub struct App {
     pub mode: ThemeMode,
     pub accent: Color32,
     pub accent_index: usize,
+    pub start_folder: Option<PathBuf>,
+    pub settings: SettingsState,
     pub show_hidden: bool,
     pub show_preview: bool,
     pub quick: Vec<QuickLink>,
@@ -549,6 +553,7 @@ pub struct App {
     pub drag_payload: Option<DragPayload>,
     pub marquee: Option<Marquee>,
     pub marquee_press: Option<(egui::Pos2, bool)>,
+    pub marquee_base: Option<BTreeSet<PathBuf>>,
     pub paste_job: Option<PasteJob>,
     pub network_dialog: Option<NetworkDialogState>,
     was_focused: bool,
@@ -572,18 +577,28 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = &cc.egui_ctx;
         theme::install_fonts(ctx);
-        let mode = ThemeMode::Dark;
-        let accent_index = 0;
+        let saved_settings = fs::load_settings();
+        let start_folder = saved_settings.start_folder;
+        let mode = if saved_settings.dark_theme {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        let accent_index = saved_settings
+            .accent_index
+            .min(theme::ACCENTS.len().saturating_sub(1));
         let accent = theme::ACCENTS[accent_index].1;
         theme::apply(ctx, mode, accent);
 
         let home = std::env::var_os("USERPROFILE")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("C:\\"));
-        let start_path = std::env::args()
+        let cli_path = std::env::args()
             .nth(1)
             .map(PathBuf::from)
             .filter(|path| path.is_dir());
+        let saved_path = start_folder.clone().filter(|path| path.is_dir());
+        let start_path = cli_path.or(saved_path);
         let (tabs, dup_root) = if let Some(path) = start_path {
             (vec![Tab::new(1, path.clone(), false)], path)
         } else {
@@ -610,6 +625,8 @@ impl App {
             mode,
             accent,
             accent_index,
+            start_folder,
+            settings: SettingsState::default(),
             show_hidden: false,
             show_preview: true,
             quick,
@@ -636,6 +653,7 @@ impl App {
             drag_payload: None,
             marquee: None,
             marquee_press: None,
+            marquee_base: None,
             paste_job: None,
             network_dialog: None,
             was_focused: true,
@@ -741,12 +759,22 @@ impl App {
     pub fn set_theme(&mut self, ctx: &Context, mode: ThemeMode) {
         self.mode = mode;
         theme::apply(ctx, mode, self.accent);
+        self.persist_settings();
     }
 
     pub fn set_accent(&mut self, ctx: &Context, index: usize) {
         self.accent_index = index.min(theme::ACCENTS.len() - 1);
         self.accent = theme::ACCENTS[self.accent_index].1;
         theme::apply(ctx, self.mode, self.accent);
+        self.persist_settings();
+    }
+
+    pub fn persist_settings(&self) {
+        fs::save_settings(&fs::AppSettings {
+            dark_theme: self.mode == ThemeMode::Dark,
+            accent_index: self.accent_index,
+            start_folder: self.start_folder.clone(),
+        });
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -1847,7 +1875,7 @@ impl App {
     }
 
     pub fn update_marquee(&mut self, ctx: &Context, targets: &[(PathBuf, egui::Rect)]) {
-        let Some(marquee) = self.marquee.as_mut() else {
+        let Some(marquee) = self.marquee.clone() else {
             return;
         };
         let (pos, released) = ctx.input(|i| {
@@ -1856,27 +1884,34 @@ impl App {
                 i.pointer.any_released() || !i.pointer.primary_down(),
             )
         });
-        if let Some(pos) = pos {
-            marquee.current = pos;
+        let current = pos.unwrap_or(marquee.current);
+        if let Some(active) = self.marquee.as_mut() {
+            active.current = current;
         }
-        if released {
-            let marquee = self.marquee.take().unwrap();
-            self.marquee_press = None;
-            let rect = egui::Rect::from_two_pos(marquee.start, marquee.current);
+        let rect = egui::Rect::from_two_pos(marquee.start, current);
+        {
             let tab = self.tab_mut();
-            if !marquee.additive {
-                tab.selection.clear();
-            }
+            let mut selection = if marquee.additive {
+                marquee.base_selection.clone()
+            } else {
+                BTreeSet::new()
+            };
             for (path, target) in targets {
                 if rect.intersects(*target) {
-                    tab.selection.insert(path.clone());
+                    selection.insert(path.clone());
                 }
             }
+            tab.selection = selection;
             tab.anchor = None;
             tab.last_selected = None;
+        }
+        if released {
+            self.marquee = None;
+            self.marquee_press = None;
+            self.marquee_base = None;
+            ctx.request_repaint();
             return;
         }
-        let rect = egui::Rect::from_two_pos(marquee.start, marquee.current);
         let p = theme::palette(self.mode, self.accent);
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -2128,9 +2163,20 @@ impl App {
             self.tab_mut().up(hidden);
         }
         if escape {
-            if self.marquee.is_some() {
-                self.marquee = None;
+            if self.marquee.is_some() || self.marquee_press.is_some() {
+                let restore = self
+                    .marquee
+                    .take()
+                    .map(|marquee| marquee.base_selection)
+                    .or_else(|| self.marquee_base.take());
                 self.marquee_press = None;
+                self.marquee_base = None;
+                if let Some(selection) = restore {
+                    let tab = self.tab_mut();
+                    tab.selection = selection;
+                    tab.anchor = None;
+                    tab.last_selected = None;
+                }
             } else if self.drag_payload.is_some() {
                 self.drag_payload = None;
             } else {

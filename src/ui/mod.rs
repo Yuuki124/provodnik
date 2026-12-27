@@ -14,6 +14,7 @@ pub mod icons;
 pub mod list;
 pub mod phone;
 pub mod preview;
+pub mod settings;
 pub mod sidebar;
 pub mod tabs;
 pub mod toast;

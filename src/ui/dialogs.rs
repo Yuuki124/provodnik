@@ -13,6 +13,7 @@ impl App {
         self.network_dialog(ctx);
         self.confirm_dialog(ctx);
         self.properties_window(ctx);
+        self.settings_dialog(ctx);
         self.update_dialog(ctx);
         self.folder_picker_dialog(ctx);
     }

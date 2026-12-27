@@ -140,6 +140,77 @@ pub fn save_pinned(paths: &[PathBuf]) {
     let _ = fs::write(store, lines.join("\n"));
 }
 
+#[derive(Clone, Debug)]
+pub struct AppSettings {
+    pub dark_theme: bool,
+    pub accent_index: usize,
+    pub start_folder: Option<PathBuf>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            dark_theme: true,
+            accent_index: 0,
+            start_folder: None,
+        }
+    }
+}
+
+pub fn settings_store() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(|base| PathBuf::from(base).join("provodnik").join("settings.txt"))
+}
+
+pub fn load_settings() -> AppSettings {
+    let mut settings = AppSettings::default();
+    let Some(store) = settings_store() else {
+        return settings;
+    };
+    let Ok(text) = fs::read_to_string(store) else {
+        return settings;
+    };
+    for line in text.lines() {
+        let Some((key, value)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "theme" => settings.dark_theme = !value.eq_ignore_ascii_case("light"),
+            "accent" => {
+                if let Ok(index) = value.parse::<usize>() {
+                    settings.accent_index = index;
+                }
+            }
+            "start_folder" => {
+                settings.start_folder = (!value.is_empty()).then(|| PathBuf::from(value));
+            }
+            _ => {}
+        }
+    }
+    settings
+}
+
+pub fn save_settings(settings: &AppSettings) {
+    let Some(store) = settings_store() else {
+        return;
+    };
+    if let Some(parent) = store.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut lines = vec![
+        format!(
+            "theme={}",
+            if settings.dark_theme { "dark" } else { "light" }
+        ),
+        format!("accent={}", settings.accent_index),
+    ];
+    if let Some(path) = &settings.start_folder {
+        lines.push(format!("start_folder={}", path.display()));
+    }
+    let _ = fs::write(store, lines.join("\n"));
+}
+
 pub fn recent_store() -> Option<PathBuf> {
     std::env::var_os("APPDATA")
         .map(|base| PathBuf::from(base).join("provodnik").join("recent.txt"))

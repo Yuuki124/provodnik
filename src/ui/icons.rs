@@ -93,6 +93,26 @@ pub fn action_icon(painter: &Painter, rect: Rect, kind: ActionIcon, color: Color
     }
 }
 
+pub fn settings_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let center = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.5;
+    let tooth = Stroke::new(2.1_f32, color);
+    for index in 0..8 {
+        let angle =
+            std::f32::consts::TAU * index as f32 / 8.0 + std::f32::consts::FRAC_PI_8;
+        let direction = Vec2::new(angle.cos(), angle.sin());
+        painter.line_segment(
+            [
+                center + direction * (radius * 0.58),
+                center + direction * (radius * 0.95),
+            ],
+            tooth,
+        );
+    }
+    painter.circle_stroke(center, radius * 0.52, Stroke::new(1.5_f32, color));
+    painter.circle_stroke(center, radius * 0.20, Stroke::new(1.4_f32, color));
+}
+
 fn folder(painter: &Painter, rect: Rect, color: Color32) {
     let r = rect.shrink(rect.width() * 0.03);
     let tab_h = r.height() * 0.2;

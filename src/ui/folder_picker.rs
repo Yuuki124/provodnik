@@ -8,16 +8,23 @@ use crate::fs;
 use crate::model::{Entry, SortKey};
 use crate::theme::{self, Palette};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FolderPickerPurpose {
+    Duplicates,
+    StartFolder,
+}
+
 pub struct FolderPickerState {
     pub current: PathBuf,
     pub path_input: String,
     pub entries: Vec<Entry>,
     pub selected: Option<PathBuf>,
     pub error: Option<String>,
+    pub purpose: FolderPickerPurpose,
 }
 
 impl FolderPickerState {
-    pub fn new(start: PathBuf) -> Self {
+    pub fn new(start: PathBuf, purpose: FolderPickerPurpose) -> Self {
         let current = if start.is_dir() {
             start
         } else {
@@ -29,6 +36,7 @@ impl FolderPickerState {
             entries: Vec::new(),
             selected: None,
             error: None,
+            purpose,
         };
         state.reload();
         state
@@ -100,7 +108,11 @@ fn home_dir() -> PathBuf {
 
 impl App {
     pub fn open_folder_picker(&mut self, start: PathBuf) {
-        self.folder_picker = Some(FolderPickerState::new(start));
+        self.folder_picker = Some(FolderPickerState::new(start, FolderPickerPurpose::Duplicates));
+    }
+
+    pub fn open_start_folder_picker(&mut self, start: PathBuf) {
+        self.folder_picker = Some(FolderPickerState::new(start, FolderPickerPurpose::StartFolder));
     }
 
     pub fn folder_picker_dialog(&mut self, ctx: &Context) {
@@ -108,6 +120,10 @@ impl App {
             return;
         };
         let p = theme::palette(self.mode, self.accent);
+        let dialog_title = match state.purpose {
+            FolderPickerPurpose::Duplicates => "Выбор папки",
+            FolderPickerPurpose::StartFolder => "Выбор начальной папки",
+        };
         let screen = ctx.screen_rect();
         let width = 620.0_f32.min((screen.width() - 40.0).max(320.0));
         let list_h = (screen.height() - 460.0).clamp(110.0, 270.0);
@@ -146,7 +162,7 @@ impl App {
                 ui.set_max_width(width);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Выбор папки")
+                        RichText::new(dialog_title)
                             .size(13.0)
                             .strong()
                             .color(p.text),
@@ -427,13 +443,22 @@ impl App {
                 self.folder_picker = Some(state);
                 return;
             }
-            let text = chosen.display().to_string();
-            self.dup.root = chosen;
-            self.dup.root_input = text;
-            self.dup.custom_root = true;
-            self.dup.groups.clear();
-            self.dup.checked.clear();
-            self.dup.error = None;
+            match state.purpose {
+                FolderPickerPurpose::Duplicates => {
+                    let text = chosen.display().to_string();
+                    self.dup.root = chosen;
+                    self.dup.root_input = text;
+                    self.dup.custom_root = true;
+                    self.dup.groups.clear();
+                    self.dup.checked.clear();
+                    self.dup.error = None;
+                }
+                FolderPickerPurpose::StartFolder => {
+                    self.start_folder = Some(chosen);
+                    self.persist_settings();
+                    self.toast("Начальная папка сохранена");
+                }
+            }
             self.folder_picker = None;
         } else {
             self.folder_picker = Some(state);

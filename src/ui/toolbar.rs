@@ -6,7 +6,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 
 use crate::app::{Action, App};
 use crate::model::{GroupKey, SortKey, ViewMode};
-use crate::theme::{self, ThemeMode};
+use crate::theme;
 use crate::ui::icons::{self, ActionIcon};
 use crate::ui::{flat_button, nav_button};
 
@@ -192,11 +192,7 @@ impl App {
             .stroke(Stroke::new(1.0_f32, p.border));
 
         let mut pending: Vec<Action> = Vec::new();
-        let mut theme_change: Option<ThemeMode> = None;
-        let mut accent_change: Option<usize> = None;
-        let mut check_updates = false;
-        let mut open_repo = false;
-        let mut show_update = false;
+        let mut open_settings = false;
         let mut hidden_changed = false;
         let mut preview_toggle = false;
         let mut search_dups = false;
@@ -209,14 +205,8 @@ impl App {
         let mut new_asc = self.tabs[self.active].asc;
         let mut new_group = self.tabs[self.active].group;
         let mut new_hidden = self.show_hidden;
-        let mode = self.mode;
-        let active_accent = self.accent_index;
         let show_preview = self.show_preview;
         let has_clipboard = self.clipboard.is_some();
-        let update_checking = self.update.checking;
-        let update_error = self.update.error.clone();
-        let update_latest = self.update.latest.clone();
-        let update_downloading = self.update.downloading.clone();
 
         let tab = &self.tabs[self.active];
         let selection = tab.selected_paths();
@@ -379,135 +369,9 @@ impl App {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button(RichText::new("Меню").size(13.0), |ui| {
-                            ui.set_min_width(280.0);
-                            ui.label(RichText::new("Тема").size(11.0).color(p.muted));
-                            if ui
-                                .selectable_label(mode == ThemeMode::Dark, "Тёмная")
-                                .clicked()
-                            {
-                                theme_change = Some(ThemeMode::Dark);
-                                ui.close_menu();
-                            }
-                            if ui
-                                .selectable_label(mode == ThemeMode::Light, "Светлая")
-                                .clicked()
-                            {
-                                theme_change = Some(ThemeMode::Light);
-                                ui.close_menu();
-                            }
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Акцент").size(11.0).color(p.muted));
-                                for (index, (name, color)) in
-                                    theme::ACCENTS.iter().enumerate()
-                                {
-                                    let response =
-                                        theme::paint_swatch(ui, *color, active_accent == index);
-                                    if response.on_hover_text(*name).clicked() {
-                                        accent_change = Some(index);
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            ui.label(
-                                RichText::new(format!(
-                                    "Версия {}",
-                                    crate::update::CURRENT_VERSION
-                                ))
-                                .size(11.0)
-                                .color(p.muted),
-                            );
-                            if ui
-                                .add_enabled(
-                                    !update_checking,
-                                    egui::Button::new(
-                                        RichText::new(if update_checking {
-                                            "Проверка обновлений…"
-                                        } else {
-                                            "Проверить обновления"
-                                        })
-                                        .size(12.0),
-                                    )
-                                    .min_size(egui::vec2(0.0, 26.0)),
-                                )
-                                .clicked()
-                            {
-                                check_updates = true;
-                                ui.close_menu();
-                            }
-                            if let Some(version) = &update_downloading {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Загрузка установщика {version}…"
-                                        ))
-                                        .size(11.0)
-                                        .color(p.accent_text),
-                                    );
-                                });
-                            } else if let Some(info) = &update_latest {
-                                if crate::update::is_newer(
-                                    crate::update::CURRENT_VERSION,
-                                    &info.version,
-                                ) {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Доступно обновление {}",
-                                            info.version
-                                        ))
-                                        .size(12.0)
-                                        .strong()
-                                        .color(p.accent_text),
-                                    );
-                                    ui.label(
-                                        RichText::new(crate::update::brief_summary(
-                                            &info.notes, 4, 280,
-                                        ))
-                                        .size(10.5)
-                                        .color(p.text),
-                                    );
-                                    if ui
-                                        .button(RichText::new("Подробнее и установка").size(11.0))
-                                        .clicked()
-                                    {
-                                        show_update = true;
-                                        ui.close_menu();
-                                    }
-                                } else {
-                                    ui.label(
-                                        RichText::new("Установлена последняя версия")
-                                            .size(11.0)
-                                            .color(p.muted),
-                                    );
-                                }
-                            }
-                            if let Some(err) = &update_error {
-                                ui.label(
-                                    RichText::new(crate::ui::dialogs::shorten(err, 60))
-                                        .size(10.5)
-                                        .color(p.danger),
-                                );
-                            }
-                            ui.separator();
-                            ui.label(RichText::new("Репозиторий").size(11.0).color(p.muted));
-                            let link = ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new(crate::update::REPO_URL)
-                                            .size(10.5)
-                                            .color(p.accent_text)
-                                            .underline(),
-                                    )
-                                    .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if link.clicked() {
-                                open_repo = true;
-                                ui.close_menu();
-                            }
-                        });
+                        if settings_button(ui, &p).clicked() {
+                            open_settings = true;
+                        }
 
                         if flat_button(
                             ui,
@@ -637,25 +501,41 @@ impl App {
         if search_dups {
             self.open_duplicates();
         }
-        if let Some(mode) = theme_change {
-            self.set_theme(ctx, mode);
-        }
-        if let Some(index) = accent_change {
-            self.set_accent(ctx, index);
-        }
-        if check_updates {
-            self.start_update_check(ctx, true);
-        }
-        if open_repo {
-            let _ = opener::open(crate::update::REPO_URL);
-        }
-        if show_update {
-            self.update.popup = self.update.latest.clone();
+        if open_settings {
+            self.settings.open = true;
         }
         for action in pending {
             self.apply_action(ctx, action);
         }
     }
+}
+
+fn settings_button(ui: &mut egui::Ui, p: &theme::Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            let fill = if response.is_pointer_button_down_on() {
+                p.active
+            } else {
+                p.hover
+            };
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), fill);
+        }
+        let color = if response.hovered() {
+            p.accent_text
+        } else {
+            p.text
+        };
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(17.0, 17.0));
+        icons::settings_icon(ui.painter(), icon_rect, color);
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Настройки")
+    });
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Настройки")
 }
 
 fn action_icon_button(
