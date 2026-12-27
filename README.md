@@ -48,7 +48,7 @@
 
 ### Установщик
 
-1. Скачайте `Provodnik-Setup-0.2.5.exe` из последнего релиза.
+1. Скачайте `Provodnik-Setup-0.3.0.exe` из последнего релиза.
 2. Запустите установщик и следуйте инструкциям.
 3. Программа установится в `%LOCALAPPDATA%\Programs\Provodnik`, ярлык появится в меню «Пуск».
 
@@ -122,7 +122,7 @@ linker = "C:\\mingw64\\bin\\gcc.exe"
 ISCC installer.iss
 ```
 
-Установщик будет создан в `dist\Provodnik-Setup-0.2.5.exe`.
+Установщик будет создан в `dist\Provodnik-Setup-0.3.0.exe`.
 
 ## Технологии
 
