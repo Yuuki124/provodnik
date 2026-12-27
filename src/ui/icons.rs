@@ -16,6 +16,83 @@ pub fn entry_icon(painter: &Painter, rect: Rect, kind: FileKind, p: &Palette) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActionIcon {
+    Copy,
+    Cut,
+    Paste,
+    Rename,
+    Delete,
+}
+
+pub fn action_icon(painter: &Painter, rect: Rect, kind: ActionIcon, color: Color32) {
+    let r = rect.shrink(0.5);
+    let pt = |x: f32, y: f32| {
+        Pos2::new(
+            r.left() + r.width() * x,
+            r.top() + r.height() * y,
+        )
+    };
+    let stroke = Stroke::new(1.25_f32, color);
+    let thin = Stroke::new(1.0_f32, color);
+    match kind {
+        ActionIcon::Copy => {
+            painter.line_segment([pt(0.14, 0.16), pt(0.68, 0.16)], stroke);
+            painter.line_segment([pt(0.14, 0.16), pt(0.14, 0.78)], stroke);
+            painter.rect_stroke(
+                Rect::from_min_max(pt(0.30, 0.30), pt(0.88, 0.88)),
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        ActionIcon::Cut => {
+            painter.circle_stroke(pt(0.28, 0.26), r.width() * 0.14, stroke);
+            painter.circle_stroke(pt(0.28, 0.74), r.width() * 0.14, stroke);
+            painter.line_segment([pt(0.41, 0.34), pt(0.90, 0.80)], stroke);
+            painter.line_segment([pt(0.41, 0.66), pt(0.90, 0.20)], stroke);
+        }
+        ActionIcon::Paste => {
+            painter.rect_stroke(
+                Rect::from_min_max(pt(0.14, 0.18), pt(0.86, 0.92)),
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            let clip = Rect::from_min_max(pt(0.34, 0.06), pt(0.66, 0.28));
+            painter.rect_filled(clip, CornerRadius::same(1), color.gamma_multiply(0.25));
+            painter.rect_stroke(
+                clip,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([pt(0.30, 0.52), pt(0.70, 0.52)], thin);
+            painter.line_segment([pt(0.30, 0.70), pt(0.70, 0.70)], thin);
+        }
+        ActionIcon::Rename => {
+            painter.line_segment([pt(0.26, 0.64), pt(0.68, 0.22)], stroke);
+            painter.line_segment([pt(0.38, 0.76), pt(0.80, 0.34)], stroke);
+            painter.line_segment([pt(0.68, 0.22), pt(0.80, 0.34)], stroke);
+            painter.line_segment([pt(0.26, 0.64), pt(0.16, 0.88)], stroke);
+            painter.line_segment([pt(0.16, 0.88), pt(0.38, 0.76)], stroke);
+            painter.line_segment([pt(0.61, 0.29), pt(0.73, 0.41)], thin);
+        }
+        ActionIcon::Delete => {
+            painter.line_segment([pt(0.16, 0.26), pt(0.84, 0.26)], stroke);
+            painter.line_segment([pt(0.38, 0.26), pt(0.38, 0.14)], stroke);
+            painter.line_segment([pt(0.38, 0.14), pt(0.62, 0.14)], stroke);
+            painter.line_segment([pt(0.62, 0.14), pt(0.62, 0.26)], stroke);
+            painter.line_segment([pt(0.24, 0.38), pt(0.30, 0.88)], stroke);
+            painter.line_segment([pt(0.76, 0.38), pt(0.70, 0.88)], stroke);
+            painter.line_segment([pt(0.30, 0.88), pt(0.70, 0.88)], stroke);
+            painter.line_segment([pt(0.24, 0.38), pt(0.76, 0.38)], stroke);
+            painter.line_segment([pt(0.42, 0.50), pt(0.44, 0.76)], thin);
+            painter.line_segment([pt(0.58, 0.50), pt(0.56, 0.76)], thin);
+        }
+    }
+}
+
 fn folder(painter: &Painter, rect: Rect, color: Color32) {
     let r = rect.shrink(rect.width() * 0.03);
     let tab_h = r.height() * 0.2;

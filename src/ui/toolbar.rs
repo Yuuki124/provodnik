@@ -7,6 +7,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 use crate::app::{Action, App};
 use crate::model::{GroupKey, SortKey, ViewMode};
 use crate::theme::{self, ThemeMode};
+use crate::ui::icons::{self, ActionIcon};
 use crate::ui::{flat_button, nav_button};
 
 impl App {
@@ -251,19 +252,59 @@ impl App {
                     ui.add_space(4.0);
                     ui.separator();
                     ui.add_space(4.0);
-                    if flat_button(ui, "Копировать", has_selection_action).clicked() {
+                    if action_icon_button(
+                        ui,
+                        ActionIcon::Copy,
+                        has_selection_action,
+                        "Копировать (Ctrl+C)",
+                        &p,
+                    )
+                    .clicked()
+                    {
                         pending.push(Action::Copy(selection.clone()));
                     }
-                    if flat_button(ui, "Вырезать", has_selection_action).clicked() {
+                    if action_icon_button(
+                        ui,
+                        ActionIcon::Cut,
+                        has_selection_action,
+                        "Вырезать (Ctrl+X)",
+                        &p,
+                    )
+                    .clicked()
+                    {
                         pending.push(Action::Cut(selection.clone()));
                     }
-                    if flat_button(ui, "Вставить", has_clipboard && can_file_action).clicked() {
+                    if action_icon_button(
+                        ui,
+                        ActionIcon::Paste,
+                        has_clipboard && can_file_action,
+                        "Вставить (Ctrl+V)",
+                        &p,
+                    )
+                    .clicked()
+                    {
                         pending.push(Action::Paste(copy_target.clone()));
                     }
-                    if flat_button(ui, "Переименовать", single_action).clicked() {
+                    if action_icon_button(
+                        ui,
+                        ActionIcon::Rename,
+                        single_action,
+                        "Переименовать (F2)",
+                        &p,
+                    )
+                    .clicked()
+                    {
                         pending.push(Action::Rename(selection[0].clone()));
                     }
-                    if flat_button(ui, "Удалить", has_selection_action).clicked() {
+                    if action_icon_button(
+                        ui,
+                        ActionIcon::Delete,
+                        has_selection_action,
+                        "Удалить (Delete)",
+                        &p,
+                    )
+                    .clicked()
+                    {
                         pending.push(Action::Delete(selection.clone()));
                     }
                     ui.add_space(4.0);
@@ -606,4 +647,48 @@ impl App {
             self.apply_action(ctx, action);
         }
     }
+}
+
+fn action_icon_button(
+    ui: &mut egui::Ui,
+    icon: ActionIcon,
+    enabled: bool,
+    tip: &str,
+    p: &theme::Palette,
+) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), sense);
+    if ui.is_rect_visible(rect) {
+        if enabled && response.hovered() {
+            let fill = if response.is_pointer_button_down_on() {
+                p.active
+            } else {
+                p.hover
+            };
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), fill);
+        }
+        let color = if !enabled {
+            p.muted.gamma_multiply(0.45)
+        } else if response.hovered() {
+            p.accent_text
+        } else {
+            p.text
+        };
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
+        icons::action_icon(ui.painter(), icon_rect, icon, color);
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip)
+    });
+    let response = if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    response.on_hover_text(tip)
 }
