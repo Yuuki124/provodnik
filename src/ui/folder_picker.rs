@@ -130,13 +130,64 @@ impl App {
         let mut goto: Option<PathBuf> = None;
         let mut enter: Option<PathBuf> = None;
 
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(Margin {
+            left: 12,
+            right: 12,
+            top: 8,
+            bottom: 10,
+        });
         egui::Window::new("Выбор папки")
-            .collapsible(false)
+            .title_bar(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(frame)
             .show(ctx, |ui| {
                 ui.set_min_width(width);
                 ui.set_max_width(width);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Выбор папки")
+                            .size(13.0)
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let (rect, resp) = ui.allocate_exact_size(
+                                egui::vec2(26.0, 22.0),
+                                Sense::click(),
+                            );
+                            if resp.hovered() {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    CornerRadius::same(5),
+                                    p.hover,
+                                );
+                            }
+                            crate::ui::close_cross(
+                                ui,
+                                rect,
+                                if resp.hovered() { p.text } else { p.muted },
+                            );
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    "Закрыть",
+                                )
+                            });
+                            let resp = resp
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Закрыть");
+                            if resp.clicked() {
+                                cancel = true;
+                            }
+                        },
+                    );
+                });
+                ui.separator();
+                ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                     for (label, path) in &quick {

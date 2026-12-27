@@ -51,10 +51,17 @@ pub fn drop_highlight(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
 }
 
 pub fn flat_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
+    let base = ui.visuals().widgets.inactive.fg_stroke.color;
+    let color = if enabled {
+        base
+    } else {
+        base.gamma_multiply(0.45)
+    };
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).size(13.0))
-            .frame(false)
+        egui::Button::new(RichText::new(label).size(13.0).color(color))
+            .frame(true)
+            .corner_radius(egui::CornerRadius::same(6))
             .min_size(egui::vec2(0.0, 26.0)),
     )
 }
