@@ -108,6 +108,9 @@ impl App {
             return;
         };
         let p = theme::palette(self.mode, self.accent);
+        let screen = ctx.screen_rect();
+        let width = 620.0_f32.min((screen.width() - 40.0).max(320.0));
+        let list_h = (screen.height() - 460.0).clamp(110.0, 270.0);
         let quick: Vec<(String, PathBuf)> = self
             .quick
             .iter()
@@ -132,8 +135,8 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(620.0);
-                ui.set_max_width(620.0);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                     for (label, path) in &quick {
@@ -177,7 +180,7 @@ impl App {
                     {
                         go_up = true;
                     }
-                    let edit_w = (ui.available_width() - 72.0).max(120.0);
+                    let edit_w = (ui.available_width() - 72.0).max(80.0);
                     let edit = ui.add_sized(
                         [edit_w, 26.0],
                         egui::TextEdit::singleline(&mut state.path_input)
@@ -200,11 +203,19 @@ impl App {
                     }
                 });
                 ui.add_space(2.0);
-                ui.label(
-                    RichText::new(format!("Текущая папка: {}", state.current.display()))
+                let current_text = state.current.display().to_string();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "Текущая папка: {}",
+                            crate::ui::dialogs::shorten(&current_text, 64)
+                        ))
                         .size(10.5)
                         .color(p.muted),
-                );
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&current_text);
                 ui.add_space(6.0);
                 egui::Frame::NONE
                     .fill(p.panel)
@@ -212,14 +223,14 @@ impl App {
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(4))
                     .show(ui, |ui| {
-                        ui.set_min_height(270.0);
+                        ui.set_min_height(list_h);
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
-                            .max_height(270.0)
-                            .min_scrolled_height(270.0)
+                            .max_height(list_h)
+                            .min_scrolled_height(list_h)
                             .show(ui, |ui| {
                                 if state.entries.is_empty() {
-                                    ui.add_space(110.0);
+                                    ui.add_space((list_h * 0.5 - 20.0).max(8.0));
                                     ui.vertical_centered(|ui| {
                                         ui.label(
                                             RichText::new("Подпапок нет")
@@ -283,7 +294,10 @@ impl App {
                     });
                 if let Some(err) = &state.error {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(err).size(11.0).color(p.danger));
+                    ui.add(
+                        egui::Label::new(RichText::new(err).size(11.0).color(p.danger))
+                            .wrap(),
+                    );
                 }
                 let chosen = state
                     .selected
@@ -303,7 +317,8 @@ impl App {
                         ))
                         .size(10.5)
                         .color(p.accent_text),
-                    );
+                    )
+                    .truncate();
                     ui.add(label).on_hover_text(chosen.display().to_string());
                 });
                 ui.add_space(8.0);

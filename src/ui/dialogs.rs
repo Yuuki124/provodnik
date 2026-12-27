@@ -31,6 +31,9 @@ impl App {
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
             .unwrap_or_default();
+        let dest_text = job.dest.display().to_string();
+        let src_text = src.display().to_string();
+        let width = centered_width(ctx, 480.0);
         let mut choice: Option<ConflictAction> = None;
         let mut cancel = false;
         egui::Window::new("Файл уже существует")
@@ -38,20 +41,30 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(480.0);
-                ui.label(
-                    RichText::new(format!(
-                        "В папке «{}» уже есть объект с именем «{existing_name}».",
-                        job.dest.display()
-                    ))
-                    .size(12.0)
-                    .color(p.text),
-                );
-                ui.label(
-                    RichText::new(format!("Вставляется: {}", src.display()))
-                        .size(10.5)
-                        .color(p.muted),
-                );
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "В папке «{}» уже есть объект с именем «{}».",
+                            shorten(&dest_text, 46),
+                            shorten(&existing_name, 32)
+                        ))
+                        .size(12.0)
+                        .color(p.text),
+                    )
+                    .wrap(),
+                )
+                .on_hover_text(format!("{dest_text}\\{existing_name}"));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Вставляется: {}", shorten(&src_text, 56)))
+                            .size(10.5)
+                            .color(p.muted),
+                    )
+                    .wrap(),
+                )
+                .on_hover_text(&src_text);
                 ui.add_space(6.0);
                 ui.checkbox(
                     &mut job.apply_all_checked,
@@ -68,7 +81,10 @@ impl App {
                     choice = Some(ConflictAction::Rename);
                 }
                 if let Some(error) = &job.rename_error {
-                    ui.label(RichText::new(error).size(11.0).color(p.danger));
+                    ui.add(
+                        egui::Label::new(RichText::new(error).size(11.0).color(p.danger))
+                            .wrap(),
+                    );
                 }
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
@@ -135,6 +151,7 @@ impl App {
             return;
         };
         let p = theme::palette(self.mode, self.accent);
+        let width = centered_width(ctx, 440.0);
         let mut connect = false;
         let mut cancel = false;
         egui::Window::new("Подключить сетевой ресурс")
@@ -142,7 +159,8 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(440.0);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
                 ui.label(RichText::new("Сетевой путь").size(11.0).color(p.muted));
                 let path_response = ui.add(
                     egui::TextEdit::singleline(&mut state.path)
@@ -173,7 +191,10 @@ impl App {
                 );
                 if let Some(error) = &state.error {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(error).size(11.0).color(p.danger));
+                    ui.add(
+                        egui::Label::new(RichText::new(error).size(11.0).color(p.danger))
+                            .wrap(),
+                    );
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -221,13 +242,29 @@ impl App {
         let mut attrs_changed = false;
         let mut rename_requested = false;
         let mut delete_requested = false;
+        let (outer, monitor) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (viewport.outer_rect, viewport.monitor_size)
+        });
+        let outer = outer.unwrap_or_else(|| {
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1180.0, 740.0))
+        });
+        let monitor = monitor.unwrap_or_else(|| egui::vec2(1920.0, 1080.0));
+        let width = 470.0_f32.min((monitor.x - 40.0).max(400.0));
+        let height = 400.0_f32.min((monitor.y - 80.0).max(320.0));
+        let center = outer.center();
+        let pos = egui::pos2(
+            (center.x - width / 2.0).clamp(0.0, (monitor.x - width).max(0.0)),
+            (center.y - height / 2.0).clamp(0.0, (monitor.y - height - 40.0).max(0.0)),
+        );
         let viewport_id = egui::ViewportId::from_hash_of("mt-properties");
         let builder = egui::ViewportBuilder::default()
             .with_title("Свойства")
             .with_app_id("provodnik-properties")
-            .with_inner_size([430.0, 320.0])
-            .with_min_inner_size([400.0, 300.0])
-            .with_resizable(false);
+            .with_inner_size([width, height])
+            .with_min_inner_size([400.0_f32.min(width), 320.0_f32.min(height)])
+            .with_position(pos)
+            .with_resizable(true);
         ctx.show_viewport_immediate(viewport_id, builder, |ctx, _class| {
             if ctx.input(|i| i.viewport().close_requested()) {
                 close = true;
@@ -239,7 +276,6 @@ impl App {
                         .inner_margin(egui::Margin::same(10)),
                 )
                 .show(ctx, |ui| {
-                ui.set_width(402.0);
                 ui.horizontal(|ui| {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
@@ -692,6 +728,8 @@ impl App {
             return;
         };
         let p = theme::palette(self.mode, self.accent);
+        let width = centered_width(ctx, 380.0);
+        let path_text = state.path.display().to_string();
         let mut apply = false;
         let mut cancel = false;
         egui::Window::new("Переименовать")
@@ -699,12 +737,17 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(380.0);
-                ui.label(
-                    RichText::new(state.path.display().to_string())
-                        .size(10.5)
-                        .color(p.muted),
-                );
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(shorten(&path_text, 52))
+                            .size(10.5)
+                            .color(p.muted),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&path_text);
                 ui.add_space(6.0);
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut state.name)
@@ -757,21 +800,27 @@ impl App {
         let pkg_version = env!("CARGO_PKG_VERSION");
         let downloading = self.update.downloading.clone();
         let is_downloading = downloading.is_some();
+        let width = centered_width(ctx, 480.0);
+        let notes_height = (ctx.screen_rect().height() - 300.0).clamp(70.0, 200.0);
         let mut action: Option<u8> = None;
         egui::Window::new("Доступно обновление")
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(460.0);
-                ui.label(
-                    RichText::new(format!(
-                        "Вышла новая версия Проводника: {}",
-                        info.version
-                    ))
-                    .size(13.0)
-                    .strong()
-                    .color(p.text),
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "Вышла новая версия Проводника: {}",
+                            info.version
+                        ))
+                        .size(13.0)
+                        .strong()
+                        .color(p.text),
+                    )
+                    .wrap(),
                 );
                 let mut meta = format!("Установлена версия {pkg_version}");
                 if !info.title.is_empty() {
@@ -780,7 +829,10 @@ impl App {
                 if let Some(date) = crate::update::format_date(&info.published_at) {
                     meta.push_str(&format!(" · опубликовано {date}"));
                 }
-                ui.label(RichText::new(meta).size(10.5).color(p.muted));
+                ui.add(
+                    egui::Label::new(RichText::new(meta).size(10.5).color(p.muted))
+                        .wrap(),
+                );
                 ui.add_space(4.0);
                 egui::Frame::NONE
                     .fill(p.panel)
@@ -790,7 +842,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         egui::ScrollArea::vertical()
-                            .max_height(200.0)
+                            .max_height(notes_height)
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(crate::update::clean_notes(&info.notes))
@@ -801,7 +853,10 @@ impl App {
                     });
                 if let Some(err) = &self.update.download_error {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(err).size(11.0).color(p.danger));
+                    ui.add(
+                        egui::Label::new(RichText::new(err).size(11.0).color(p.danger))
+                            .wrap(),
+                    );
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -852,7 +907,7 @@ impl App {
                     }
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.link(RichText::new("Репозиторий на GitHub").size(11.0)).clicked() {
                         let _ = opener::open(crate::update::REPO_URL);
                     }
@@ -891,6 +946,7 @@ impl App {
             return;
         };
         let p = theme::palette(self.mode, self.accent);
+        let width = centered_width(ctx, 380.0);
         let mut confirmed = false;
         let mut cancel = false;
         egui::Window::new(&state.title)
@@ -898,8 +954,12 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(360.0);
-                ui.label(RichText::new(&state.body).size(12.5).color(p.text));
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.add(
+                    egui::Label::new(RichText::new(&state.body).size(12.5).color(p.text))
+                        .wrap(),
+                );
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if ui
@@ -1006,6 +1066,11 @@ fn drive_usage(ui: &mut egui::Ui, p: &Palette, used: u64, total: u64) {
         .size(10.5)
         .color(p.muted),
     );
+}
+
+fn centered_width(ctx: &Context, preferred: f32) -> f32 {
+    let screen = ctx.screen_rect();
+    preferred.min((screen.width() - 40.0).max(280.0))
 }
 
 pub fn shorten(text: &str, max: usize) -> String {
