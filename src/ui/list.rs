@@ -921,6 +921,7 @@ impl App {
             .cloned()
             .collect();
         let drives = self.drives.clone();
+        let pinned = self.pinned.clone();
         let all_list = self.tab().list.clone();
         let network_paths: std::collections::BTreeSet<PathBuf> = drives
             .iter()
@@ -1312,11 +1313,18 @@ impl App {
                                     actions.push(Action::OpenNewTab(path.clone()));
                                     ui.close_menu();
                                 }
+                                let is_pinned = pinned
+                                    .iter()
+                                    .any(|pinned| fs::same_path(pinned, &path));
                                 if ui
-                                    .button("Закрепить на панели быстрого доступа")
+                                    .button(if is_pinned { "Открепить" } else { "Закрепить" })
                                     .clicked()
                                 {
-                                    actions.push(Action::Pin(path.clone()));
+                                    if is_pinned {
+                                        actions.push(Action::Unpin(path.clone()));
+                                    } else {
+                                        actions.push(Action::Pin(path.clone()));
+                                    }
                                     ui.close_menu();
                                 }
                                 ui.separator();

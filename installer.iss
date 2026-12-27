@@ -1,5 +1,5 @@
 #define MyAppName "Проводник"
-#define MyAppVersion "0.3.6"
+#define MyAppVersion "0.3.7"
 #define MyAppPublisher "MultiTool"
 #define MyAppExeName "provodnik.exe"
 
@@ -23,7 +23,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-VersionInfoVersion=0.3.6.0
+VersionInfoVersion=0.3.7.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Установщик {#MyAppName}
 VersionInfoProductName={#MyAppName}

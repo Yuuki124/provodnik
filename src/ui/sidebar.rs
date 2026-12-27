@@ -21,6 +21,8 @@ impl App {
             });
         let quick = self.quick.clone();
         let quick_expanded = self.quick_expanded;
+        let pinned = self.pinned.clone();
+        let pinned_expanded = self.pinned_expanded;
         let recent_visible: Vec<PathBuf> = self
             .recent
             .iter()
@@ -29,6 +31,22 @@ impl App {
             .cloned()
             .collect();
         let drives = self.drives.clone();
+        let pinned_links: Vec<QuickLink> = pinned
+            .iter()
+            .map(|path| {
+                let label = drives
+                    .iter()
+                    .find(|drive| drive.path == *path)
+                    .map(|drive| drive.display_name())
+                    .unwrap_or_else(|| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| path.display().to_string())
+                    });
+                QuickLink::new(&label, path.clone(), QuickIcon::Folder)
+            })
+            .collect();
         let current = self.tab().path.clone();
         let is_network = self.tab().network;
         let is_computer = self.tab().computer && !is_network;
@@ -53,13 +71,13 @@ impl App {
         let mut open_network = false;
         let mut open_network_tab = false;
         let mut toggle_quick = false;
+        let mut toggle_pinned = false;
         let mut toggle_computer = false;
         let mut open_phone = false;
         let mut toggle_networks = false;
         let mut remove_recent: Option<PathBuf> = None;
         let mut blocked: Option<String> = None;
         let mut actions: Vec<Action> = Vec::new();
-        let pinned_paths = self.pinned.clone();
         let drag_paths: Option<Vec<PathBuf>> = self
             .drag_payload
             .as_ref()
@@ -127,14 +145,6 @@ impl App {
                                         actions.push(Action::Properties(link.path.clone()));
                                         ui.close_menu();
                                     }
-                                    if pinned_paths.contains(&link.path)
-                                        && ui
-                                            .button("Открепить от панели быстрого доступа")
-                                            .clicked()
-                                    {
-                                        actions.push(Action::Unpin(link.path.clone()));
-                                        ui.close_menu();
-                                    }
                                 });
                                 if let Some(paths) = &drag_paths {
                                     if !is_file
@@ -150,6 +160,93 @@ impl App {
                                                 dest: link.path.clone(),
                                                 copy,
                                             });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ui.add_space(8.0);
+                        let pinned_header = collapsible_header(
+                            ui,
+                            "ЗАКРЕПЛЕНО",
+                            pinned_expanded,
+                            &p,
+                        );
+                        if pinned_header.clicked() {
+                            toggle_pinned = true;
+                        }
+                        if pinned_expanded {
+                            ui.add_space(2.0);
+                            if pinned_links.is_empty() {
+                                ui.label(
+                                    RichText::new("Пока пусто")
+                                        .size(10.5)
+                                        .color(p.muted),
+                                );
+                            } else {
+                                for link in &pinned_links {
+                                    let is_file = link.path.is_file();
+                                    let selected = is_folder
+                                        && !is_file
+                                        && crate::fs::same_path(&link.path, &current);
+                                    let resp = sidebar_item(ui, link, selected, &p);
+                                    if resp.clicked() {
+                                        if is_file {
+                                            actions.push(Action::Open(link.path.clone()));
+                                        } else {
+                                            goto = Some(link.path.clone());
+                                        }
+                                    }
+                                    if resp.middle_clicked() && !is_file {
+                                        new_tab = Some(link.path.clone());
+                                    }
+                                    resp.context_menu(|ui| {
+                                        prepare_menu(ui);
+                                        if ui.button("Открыть").clicked() {
+                                            if is_file {
+                                                actions.push(Action::Open(link.path.clone()));
+                                            } else {
+                                                goto = Some(link.path.clone());
+                                            }
+                                            ui.close_menu();
+                                        }
+                                        if !is_file
+                                            && ui.button("Открыть в новой вкладке").clicked()
+                                        {
+                                            new_tab = Some(link.path.clone());
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                        if ui.button("Копировать путь").clicked() {
+                                            actions.push(Action::CopyPath(link.path.clone()));
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("Свойства").clicked() {
+                                            actions.push(Action::Properties(link.path.clone()));
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                        if ui.button("Открепить").clicked() {
+                                            actions.push(Action::Unpin(link.path.clone()));
+                                            ui.close_menu();
+                                        }
+                                    });
+                                    if let Some(paths) = &drag_paths {
+                                        if !is_file
+                                            && link.path.is_dir()
+                                            && ui.rect_contains_pointer(resp.rect)
+                                        {
+                                            drop_highlight(ui, resp.rect, p.accent);
+                                            if ui.input(|i| i.pointer.any_released()) {
+                                                let copy =
+                                                    drop_copy_modifiers(ui, paths, &link.path);
+                                                actions.push(Action::DropFiles {
+                                                    paths: paths.clone(),
+                                                    dest: link.path.clone(),
+                                                    copy,
+                                                });
+                                            }
                                         }
                                     }
                                 }
@@ -277,11 +374,18 @@ impl App {
                                         new_tab = Some(drive.path.clone());
                                         ui.close_menu();
                                     }
+                                    let is_pinned = pinned
+                                        .iter()
+                                        .any(|path| crate::fs::same_path(path, &drive.path));
                                     if ui
-                                        .button("Закрепить на панели быстрого доступа")
+                                        .button(if is_pinned { "Открепить" } else { "Закрепить" })
                                         .clicked()
                                     {
-                                        actions.push(Action::Pin(drive.path.clone()));
+                                        if is_pinned {
+                                            actions.push(Action::Unpin(drive.path.clone()));
+                                        } else {
+                                            actions.push(Action::Pin(drive.path.clone()));
+                                        }
                                         ui.close_menu();
                                     }
                                     ui.separator();
@@ -440,6 +544,9 @@ impl App {
 
         if toggle_quick {
             self.quick_expanded = !self.quick_expanded;
+        }
+        if toggle_pinned {
+            self.pinned_expanded = !self.pinned_expanded;
         }
         if let Some(path) = remove_recent {
             self.remove_recent(&path);

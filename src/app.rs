@@ -12,7 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::clipboard;
 use crate::fs::{self, DupGroup};
 use crate::model::{
-    DriveInfo, Entry, GroupKey, NetworkItem, QuickIcon, QuickLink, SortKey, ViewMode,
+    DriveInfo, Entry, GroupKey, NetworkItem, QuickLink, SortKey, ViewMode,
 };
 use crate::ole_drag;
 use crate::phone_link::PhoneState;
@@ -527,6 +527,7 @@ pub struct App {
     pub show_preview: bool,
     pub quick: Vec<QuickLink>,
     pub quick_expanded: bool,
+    pub pinned_expanded: bool,
     pub recent: Vec<PathBuf>,
     pub pinned: Vec<PathBuf>,
     pub drives: Vec<DriveInfo>,
@@ -598,18 +599,7 @@ impl App {
             _ => None,
         });
         let pinned = fs::load_pinned();
-        let mut quick = fs::quick_links();
-        let mut insert_at = quick
-            .iter()
-            .position(|link| link.icon == QuickIcon::Home)
-            .map(|index| index + 1)
-            .unwrap_or(0);
-        for path in &pinned {
-            if !quick.iter().any(|link| link.path == *path) {
-            quick.insert(insert_at, quick_link_for(path));
-                insert_at += 1;
-            }
-        }
+        let quick = fs::quick_links();
         let receive_dir = home.join("Downloads").join("Provodnik");
         let phone = PhoneState::start(receive_dir, ctx);
         let recent = fs::load_recent();
@@ -624,6 +614,7 @@ impl App {
             show_preview: true,
             quick,
             quick_expanded: true,
+            pinned_expanded: true,
             recent,
             pinned,
             drives: fs::drive_roots(),
@@ -1085,38 +1076,24 @@ impl App {
     }
 
     pub fn pin_to_quick(&mut self, path: PathBuf) {
-        if self.quick.iter().any(|link| link.path == path) {
+        if self
+            .pinned
+            .iter()
+            .any(|pinned| fs::same_path(pinned, &path))
+        {
             self.toast("Уже закреплено");
             return;
         }
-        let label = self
-            .drives
-            .iter()
-            .find(|drive| drive.path == path)
-            .map(|drive| drive.display_name())
-            .unwrap_or_else(|| quick_link_for(&path).label);
-        let position = self
-            .quick
-            .iter()
-            .position(|link| link.icon == QuickIcon::Home)
-            .map(|index| index + 1)
-            .unwrap_or(0);
-        self.quick.insert(
-            position,
-            QuickLink::new(&label, path.clone(), QuickIcon::Folder),
-        );
-        if !self.pinned.contains(&path) {
-            self.pinned.push(path);
-            fs::save_pinned(&self.pinned);
-        }
-        self.toast("Закреплено на панели быстрого доступа");
+        self.pinned.push(path);
+        fs::save_pinned(&self.pinned);
+        self.toast("Закреплено");
     }
 
     pub fn unpin_from_quick(&mut self, path: &Path) {
-        self.quick.retain(|link| link.path != path);
-        self.pinned.retain(|pinned| pinned != path);
+        self.pinned
+            .retain(|pinned| !fs::same_path(pinned, path));
         fs::save_pinned(&self.pinned);
-        self.toast("Удалено из быстрого доступа");
+        self.toast("Откреплено");
     }
 
     pub fn refresh_current(&mut self) {
@@ -1485,9 +1462,9 @@ impl App {
             custom.push((
                 ID_PIN,
                 if pinned {
-                    "Открепить от панели быстрого доступа".into()
+                    "Открепить".into()
                 } else {
-                    "Закрепить на панели быстрого доступа".into()
+                    "Закрепить".into()
                 },
             ));
             custom.push((ID_COPY_PATH, "Копировать путь".into()));
@@ -2589,14 +2566,5 @@ fn job_apply_conflict(
         Err(_) => job.errors += 1,
     }
     Ok(())
-}
-
-fn quick_link_for(path: &Path) -> QuickLink {
-    let label = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.display().to_string());
-    QuickLink::new(&label, path.to_path_buf(), QuickIcon::Folder)
 }
 
