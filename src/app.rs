@@ -18,6 +18,7 @@ use crate::ole_drag;
 use crate::phone_link::PhoneState;
 use crate::shell_menu;
 use crate::theme::{self, ThemeMode};
+use crate::update::UpdateState;
 
 pub struct SearchJob {
     pub query: String,
@@ -554,6 +555,7 @@ pub struct App {
     pub preview: PreviewCache,
     pub dup: DupState,
     pub phone: PhoneState,
+    pub update: UpdateState,
     pub tab_rects: Vec<(u64, egui::Rect)>,
     pub drag_tab: Option<u64>,
     pub focus_address: bool,
@@ -649,6 +651,7 @@ impl App {
             },
             dup: DupState::new(dup_root),
             phone,
+            update: UpdateState::new(),
             tab_rects: Vec::new(),
             drag_tab: None,
             focus_address: false,
@@ -2456,6 +2459,7 @@ impl eframe::App for App {
         self.poll_jobs(ctx);
         self.sync_dup_state();
         self.sync_phone_state();
+        self.sync_update_state(ctx);
 
         self.tabs_bar(ctx);
         self.toolbar(ctx);
@@ -2476,7 +2480,12 @@ impl eframe::App for App {
         if focused {
             ctx.request_repaint_after(Duration::from_millis(600));
         }
-        if self.toast.is_some() || self.dup.scanning || self.drives_loading {
+        if self.toast.is_some()
+            || self.dup.scanning
+            || self.drives_loading
+            || self.update.checking
+            || self.update.downloading.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
     }

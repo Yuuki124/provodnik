@@ -13,6 +13,7 @@ impl App {
         self.network_dialog(ctx);
         self.confirm_dialog(ctx);
         self.properties_window(ctx);
+        self.update_dialog(ctx);
     }
 
     fn paste_conflict_dialog(&mut self, ctx: &Context) {
@@ -744,6 +745,143 @@ impl App {
             self.do_rename(&state.path, &state.name);
         } else if !cancel {
             self.rename = Some(state);
+        }
+    }
+
+    fn update_dialog(&mut self, ctx: &Context) {
+        let Some(info) = self.update.popup.clone() else {
+            return;
+        };
+        let p = theme::palette(self.mode, self.accent);
+        let pkg_version = env!("CARGO_PKG_VERSION");
+        let downloading = self.update.downloading.clone();
+        let is_downloading = downloading.is_some();
+        let mut action: Option<u8> = None;
+        egui::Window::new("Доступно обновление")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(460.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Вышла новая версия Проводника: {}",
+                        info.version
+                    ))
+                    .size(13.0)
+                    .strong()
+                    .color(p.text),
+                );
+                let mut meta = format!("Установлена версия {pkg_version}");
+                if !info.title.is_empty() {
+                    meta.push_str(&format!(" · {}", info.title));
+                }
+                if let Some(date) = crate::update::format_date(&info.published_at) {
+                    meta.push_str(&format!(" · опубликовано {date}"));
+                }
+                ui.label(RichText::new(meta).size(10.5).color(p.muted));
+                ui.add_space(4.0);
+                egui::Frame::NONE
+                    .fill(p.panel)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .max_height(200.0)
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(crate::update::clean_notes(&info.notes))
+                                        .size(11.0)
+                                        .color(p.text),
+                                );
+                            });
+                    });
+                if let Some(err) = &self.update.download_error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(err).size(11.0).color(p.danger));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if let Some(version) = &downloading {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!("Загрузка установщика {version}…"))
+                                .size(11.5)
+                                .color(p.accent_text),
+                        );
+                    } else if info.installer_url.is_some() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Обновить сейчас").size(11.5),
+                                )
+                                .fill(p.accent)
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(egui::vec2(130.0, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            action = Some(0);
+                        }
+                    } else if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Открыть страницу релиза").size(11.5),
+                            )
+                            .fill(p.accent)
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(egui::vec2(160.0, 28.0)),
+                        )
+                        .clicked()
+                    {
+                        action = Some(2);
+                    }
+                    if ui
+                        .add_enabled(
+                            !is_downloading,
+                            egui::Button::new(RichText::new("Позже").size(11.5))
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(egui::vec2(90.0, 28.0)),
+                        )
+                        .clicked()
+                    {
+                        action = Some(1);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.link(RichText::new("Репозиторий на GitHub").size(11.0)).clicked() {
+                        let _ = opener::open(crate::update::REPO_URL);
+                    }
+                    if info.installer_url.is_some()
+                        && ui
+                            .link(
+                                RichText::new(format!("Страница релиза {}", info.tag))
+                                    .size(11.0),
+                            )
+                            .clicked()
+                    {
+                        let _ = opener::open(&info.page_url);
+                    }
+                });
+            });
+        match action {
+            Some(0) => self.start_update_download(ctx, info),
+            Some(1) => {
+                if self.update.downloading.is_none() {
+                    self.update.popup = None;
+                }
+            }
+            Some(2) => {
+                let _ = opener::open(&info.page_url);
+                self.update.popup = None;
+            }
+            _ => {}
+        }
+        if is_downloading {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
 

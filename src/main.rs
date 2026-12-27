@@ -9,6 +9,7 @@ mod phone_link;
 mod shell_menu;
 mod theme;
 mod ui;
+mod update;
 
 use std::sync::Arc;
 

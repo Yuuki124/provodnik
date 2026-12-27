@@ -188,6 +188,9 @@ impl App {
         let mut pending: Vec<Action> = Vec::new();
         let mut theme_change: Option<ThemeMode> = None;
         let mut accent_change: Option<usize> = None;
+        let mut check_updates = false;
+        let mut open_repo = false;
+        let mut show_update = false;
         let mut hidden_changed = false;
         let mut preview_toggle = false;
         let mut open_dups = false;
@@ -204,6 +207,10 @@ impl App {
         let active_accent = self.accent_index;
         let show_preview = self.show_preview;
         let has_clipboard = self.clipboard.is_some();
+        let update_checking = self.update.checking;
+        let update_error = self.update.error.clone();
+        let update_latest = self.update.latest.clone();
+        let update_downloading = self.update.downloading.clone();
 
         let tab = &self.tabs[self.active];
         let selection = tab.selected_paths();
@@ -352,7 +359,9 @@ impl App {
                             }
                         });
 
-                        ui.menu_button(RichText::new("Тема").size(13.0), |ui| {
+                        ui.menu_button(RichText::new("Меню").size(13.0), |ui| {
+                            ui.set_min_width(280.0);
+                            ui.label(RichText::new("Тема").size(11.0).color(p.muted));
                             if ui
                                 .selectable_label(mode == ThemeMode::Dark, "Тёмная")
                                 .clicked()
@@ -367,9 +376,8 @@ impl App {
                                 theme_change = Some(ThemeMode::Light);
                                 ui.close_menu();
                             }
-                            ui.separator();
-                            ui.label(RichText::new("Акцент").size(11.0).color(p.muted));
                             ui.horizontal(|ui| {
+                                ui.label(RichText::new("Акцент").size(11.0).color(p.muted));
                                 for (index, (name, color)) in
                                     theme::ACCENTS.iter().enumerate()
                                 {
@@ -381,6 +389,104 @@ impl App {
                                     }
                                 }
                             });
+                            ui.separator();
+                            ui.label(
+                                RichText::new(format!(
+                                    "Версия {}",
+                                    crate::update::CURRENT_VERSION
+                                ))
+                                .size(11.0)
+                                .color(p.muted),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !update_checking,
+                                    egui::Button::new(
+                                        RichText::new(if update_checking {
+                                            "Проверка обновлений…"
+                                        } else {
+                                            "Проверить обновления"
+                                        })
+                                        .size(12.0),
+                                    )
+                                    .min_size(egui::vec2(0.0, 26.0)),
+                                )
+                                .clicked()
+                            {
+                                check_updates = true;
+                                ui.close_menu();
+                            }
+                            if let Some(version) = &update_downloading {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Загрузка установщика {version}…"
+                                        ))
+                                        .size(11.0)
+                                        .color(p.accent_text),
+                                    );
+                                });
+                            } else if let Some(info) = &update_latest {
+                                if crate::update::is_newer(
+                                    crate::update::CURRENT_VERSION,
+                                    &info.version,
+                                ) {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Доступно обновление {}",
+                                            info.version
+                                        ))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.accent_text),
+                                    );
+                                    ui.label(
+                                        RichText::new(crate::update::brief_summary(
+                                            &info.notes, 4, 280,
+                                        ))
+                                        .size(10.5)
+                                        .color(p.text),
+                                    );
+                                    if ui
+                                        .button(RichText::new("Подробнее и установка").size(11.0))
+                                        .clicked()
+                                    {
+                                        show_update = true;
+                                        ui.close_menu();
+                                    }
+                                } else {
+                                    ui.label(
+                                        RichText::new("Установлена последняя версия")
+                                            .size(11.0)
+                                            .color(p.muted),
+                                    );
+                                }
+                            }
+                            if let Some(err) = &update_error {
+                                ui.label(
+                                    RichText::new(crate::ui::dialogs::shorten(err, 60))
+                                        .size(10.5)
+                                        .color(p.danger),
+                                );
+                            }
+                            ui.separator();
+                            ui.label(RichText::new("Репозиторий").size(11.0).color(p.muted));
+                            let link = ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new(crate::update::REPO_URL)
+                                            .size(10.5)
+                                            .color(p.accent_text)
+                                            .underline(),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if link.clicked() {
+                                open_repo = true;
+                                ui.close_menu();
+                            }
                         });
 
                         if flat_button(ui, "Свойства", single_action).clicked() {
@@ -447,6 +553,15 @@ impl App {
         }
         if let Some(index) = accent_change {
             self.set_accent(ctx, index);
+        }
+        if check_updates {
+            self.start_update_check(ctx, true);
+        }
+        if open_repo {
+            let _ = opener::open(crate::update::REPO_URL);
+        }
+        if show_update {
+            self.update.popup = self.update.latest.clone();
         }
         for action in pending {
             self.apply_action(ctx, action);
