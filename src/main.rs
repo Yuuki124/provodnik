@@ -17,6 +17,8 @@ use app::App;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    // Режим темы нативных меню нужно задать до создания первого окна.
+    shell_menu::set_dark_theme(true);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 740.0])

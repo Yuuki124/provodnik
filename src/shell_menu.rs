@@ -4,8 +4,10 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use windows::core::{w, Interface, PCSTR, PCWSTR};
+    use windows::Win32::UI::Controls::SetWindowTheme;
     use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Com::IBindCtx;
     use windows::Win32::UI::Shell::{
@@ -25,6 +27,37 @@ mod imp {
     thread_local! {
         static MENU3: RefCell<Option<IContextMenu3>> = const { RefCell::new(None) };
         static MENU2: RefCell<Option<IContextMenu2>> = const { RefCell::new(None) };
+    }
+
+    static DARK_MODE: AtomicBool = AtomicBool::new(true);
+
+    fn uxtheme_proc(ordinal: usize) -> *const std::ffi::c_void {
+        use std::ffi::c_void;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryW(name: *const u16) -> *mut c_void;
+            fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+        }
+
+        unsafe {
+            let name: Vec<u16> = "uxtheme.dll".encode_utf16().chain(Some(0)).collect();
+            let module = LoadLibraryW(name.as_ptr());
+            if module.is_null() {
+                return ptr::null();
+            }
+            GetProcAddress(module, ordinal as *const u8) as *const c_void
+        }
+    }
+
+    unsafe fn allow_dark_mode_for_window(hwnd: HWND, allow: bool) {
+        let proc = uxtheme_proc(133);
+        if !proc.is_null() {
+            let allow_dark: extern "system" fn(HWND, bool) -> bool = unsafe {
+                std::mem::transmute(proc)
+            };
+            let _ = allow_dark(hwnd, allow);
+        }
     }
 
     struct MenuOwner(HWND);
@@ -101,6 +134,8 @@ mod imp {
                 None,
             )
             .ok()?;
+            allow_dark_mode_for_window(hwnd, DARK_MODE.load(Ordering::Relaxed));
+            let _ = SetWindowTheme(hwnd, w!("Explorer"), None);
             Some(MenuOwner(hwnd))
         }
     }
@@ -374,6 +409,38 @@ mod imp {
         };
         result.0 as isize > 32
     }
+
+    pub fn set_dark_theme(dark: bool) {
+        use std::sync::atomic::AtomicI32;
+
+        static LAST_MODE: AtomicI32 = AtomicI32::new(-1);
+        // uxtheme!SetPreferredAppMode: 1 = AllowDark, 2 = ForceDark, 3 = ForceLight
+        let mode = if dark { 2 } else { 3 };
+        DARK_MODE.store(dark, Ordering::Relaxed);
+        if LAST_MODE.swap(mode, Ordering::Relaxed) == mode {
+            return;
+        }
+        unsafe {
+            // Ordinal 135 — SetPreferredAppMode, 136 — FlushMenuThemes,
+            // 104 — RefreshImmersiveColorPolicyState.
+            let set_mode = uxtheme_proc(135);
+            if !set_mode.is_null() {
+                let set_mode: extern "system" fn(i32) -> i32 =
+                    std::mem::transmute(set_mode);
+                let _ = set_mode(mode);
+            }
+            let refresh = uxtheme_proc(104);
+            if !refresh.is_null() {
+                let refresh: extern "system" fn() = std::mem::transmute(refresh);
+                refresh();
+            }
+            let flush = uxtheme_proc(136);
+            if !flush.is_null() {
+                let flush: extern "system" fn() = std::mem::transmute(flush);
+                flush();
+            }
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -404,9 +471,10 @@ mod imp {
     pub fn show_shell_properties(_location: &str) -> bool {
         false
     }
+    pub fn set_dark_theme(_dark: bool) {}
 }
 
 pub use imp::{
-    open_shell_path, share_folder, show_background_menu, show_items_menu,
+    open_shell_path, set_dark_theme, share_folder, show_background_menu, show_items_menu,
     show_object_properties, show_shell_properties,
 };

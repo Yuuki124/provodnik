@@ -123,6 +123,7 @@ pub fn install_fonts(ctx: &egui::Context) {
 }
 
 pub fn apply(ctx: &egui::Context, mode: ThemeMode, accent: Color32) {
+    crate::shell_menu::set_dark_theme(matches!(mode, ThemeMode::Dark));
     let p = palette(mode, accent);
     let mut style = (*ctx.style()).clone();
     let mut visuals = match mode {
