@@ -196,8 +196,6 @@ impl App {
         let mut hidden_changed = false;
         let mut preview_toggle = false;
         let mut search_dups = false;
-        let mut pick_dup_folder = false;
-        let mut dup_path = self.dup.root_input.clone();
         let dup_scanning = self.dup.scanning;
         let dup_open = self.dup.open;
         let mut new_view = self.tabs[self.active].view;
@@ -249,6 +247,7 @@ impl App {
                         ui,
                         ActionIcon::Copy,
                         has_selection_action,
+                        false,
                         "Копировать (Ctrl+C)",
                         &p,
                     )
@@ -260,6 +259,7 @@ impl App {
                         ui,
                         ActionIcon::Cut,
                         has_selection_action,
+                        false,
                         "Вырезать (Ctrl+X)",
                         &p,
                     )
@@ -271,6 +271,7 @@ impl App {
                         ui,
                         ActionIcon::Paste,
                         has_clipboard && can_file_action,
+                        false,
                         "Вставить (Ctrl+V)",
                         &p,
                     )
@@ -282,6 +283,7 @@ impl App {
                         ui,
                         ActionIcon::Rename,
                         single_action,
+                        false,
                         "Переименовать (F2)",
                         &p,
                     )
@@ -293,6 +295,7 @@ impl App {
                         ui,
                         ActionIcon::Delete,
                         has_selection_action,
+                        false,
                         "Удалить (Delete)",
                         &p,
                     )
@@ -300,69 +303,44 @@ impl App {
                     {
                         pending.push(Action::Delete(selection.clone()));
                     }
+                    if action_icon_button(
+                        ui,
+                        ActionIcon::Preview,
+                        true,
+                        show_preview,
+                        if show_preview {
+                            "Скрыть просмотр"
+                        } else {
+                            "Просмотр"
+                        },
+                        &p,
+                    )
+                    .clicked()
+                    {
+                        preview_toggle = true;
+                    }
                     ui.add_space(4.0);
                     ui.separator();
                     ui.add_space(4.0);
-                    ui.add_space(2.0);
-                    let remaining = ui.available_width();
-                    let path_w = (remaining - 428.0).clamp(140.0, 280.0);
-                    let search_enabled = !dup_scanning;
-                    let field_frame = egui::Frame::NONE
-                        .fill(if search_enabled { p.input } else { p.card })
-                        .stroke(Stroke::new(1.0_f32, p.border))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin {
-                            left: 6,
-                            right: 2,
-                            top: 1,
-                            bottom: 1,
-                        });
-                    ui.add_enabled_ui(search_enabled, |ui| {
-                        field_frame.show(ui, |ui| {
-                            ui.set_width(path_w - 10.0);
-                            ui.set_height(24.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                let edit_w = (path_w - 10.0 - 26.0).max(40.0);
-                                let edit = ui.add_sized(
-                                    [edit_w, 24.0],
-                                    egui::TextEdit::singleline(&mut dup_path)
-                                        .hint_text("Путь к папке для дублей")
-                                        .font(TextStyle::Body)
-                                        .frame(false)
-                                        .margin(Margin::symmetric(4, 3)),
-                                );
-                                if edit.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                {
-                                    search_dups = true;
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("…").size(14.0))
-                                            .frame(false)
-                                            .min_size(egui::vec2(24.0, 24.0)),
-                                    )
-                                    .on_hover_text("Выбрать папку для поиска дубликатов")
-                                    .clicked()
-                                {
-                                    pick_dup_folder = true;
-                                }
-                            });
-                        });
-                    });
+                    let dup_enabled = !dup_scanning && !is_computer && !tab_network;
                     if ui
                         .add_enabled(
-                            search_enabled,
+                            dup_enabled,
                             egui::Button::new(
-                                RichText::new("Поиск").size(11.5).color(p.on_accent),
+                                RichText::new("Поиск дубликатов")
+                                    .size(12.0)
+                                    .color(if dup_enabled { p.on_accent } else { p.muted }),
                             )
-                            .fill(p.accent)
-                            .stroke(Stroke::NONE)
+                            .fill(if dup_enabled { p.accent } else { p.card })
+                            .stroke(if dup_enabled {
+                                Stroke::NONE
+                            } else {
+                                Stroke::new(1.0_f32, p.border)
+                            })
                             .corner_radius(CornerRadius::same(6))
-                            .min_size(egui::vec2(62.0, 26.0)),
+                            .min_size(egui::vec2(0.0, 26.0)),
                         )
-                        .on_hover_text("Найти дубликаты в указанной папке")
+                        .on_hover_text("Найти дубликаты в текущей папке")
                         .clicked()
                     {
                         search_dups = true;
@@ -371,20 +349,6 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if settings_button(ui, &p).clicked() {
                             open_settings = true;
-                        }
-
-                        if flat_button(
-                            ui,
-                            if show_preview {
-                                "Скрыть просмотр"
-                            } else {
-                                "Просмотр"
-                            },
-                            true,
-                        )
-                        .clicked()
-                        {
-                            preview_toggle = true;
                         }
 
                         ui.menu_button(RichText::new("Вид").size(13.0), |ui| {
@@ -454,19 +418,6 @@ impl App {
                 });
             });
 
-        if dup_path != self.dup.root_input {
-            self.dup.root_input = dup_path;
-            self.dup.custom_root = true;
-        }
-        if pick_dup_folder {
-            let typed = PathBuf::from(self.dup.root_input.trim().trim_matches('"'));
-            let start = if typed.is_dir() {
-                typed
-            } else {
-                self.dup.root.clone()
-            };
-            self.open_folder_picker(start);
-        }
         if hidden_changed {
             self.show_hidden = new_hidden;
             self.refresh_all();
@@ -499,6 +450,11 @@ impl App {
             self.show_preview = !self.show_preview;
         }
         if search_dups {
+            if !is_computer && !tab_network && folder_path.is_dir() {
+                self.dup.root = folder_path.clone();
+                self.dup.root_input = folder_path.display().to_string();
+                self.dup.custom_root = false;
+            }
             self.open_duplicates();
         }
         if open_settings {
@@ -542,6 +498,7 @@ fn action_icon_button(
     ui: &mut egui::Ui,
     icon: ActionIcon,
     enabled: bool,
+    active: bool,
     tip: &str,
     p: &theme::Palette,
 ) -> egui::Response {
@@ -552,18 +509,24 @@ fn action_icon_button(
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), sense);
     if ui.is_rect_visible(rect) {
-        if enabled && response.hovered() {
+        if enabled {
             let fill = if response.is_pointer_button_down_on() {
-                p.active
+                Some(p.active)
+            } else if response.hovered() {
+                Some(p.hover)
+            } else if active {
+                Some(p.selection)
             } else {
-                p.hover
+                None
             };
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), fill);
+            if let Some(fill) = fill {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(6), fill);
+            }
         }
         let color = if !enabled {
             p.muted.gamma_multiply(0.45)
-        } else if response.hovered() {
+        } else if active || response.hovered() {
             p.accent_text
         } else {
             p.text

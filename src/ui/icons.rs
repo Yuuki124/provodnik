@@ -23,6 +23,7 @@ pub enum ActionIcon {
     Paste,
     Rename,
     Delete,
+    Preview,
 }
 
 pub fn action_icon(painter: &Painter, rect: Rect, kind: ActionIcon, color: Color32) {
@@ -89,6 +90,24 @@ pub fn action_icon(painter: &Painter, rect: Rect, kind: ActionIcon, color: Color
             painter.line_segment([pt(0.24, 0.38), pt(0.76, 0.38)], stroke);
             painter.line_segment([pt(0.42, 0.50), pt(0.44, 0.76)], thin);
             painter.line_segment([pt(0.58, 0.50), pt(0.56, 0.76)], thin);
+        }
+        ActionIcon::Preview => {
+            let arc = |from: (f32, f32), control: (f32, f32), to: (f32, f32)| {
+                let mut points = Vec::with_capacity(13);
+                for step in 0..=12 {
+                    let t = step as f32 / 12.0;
+                    let u = 1.0 - t;
+                    let x = u * u * from.0 + 2.0 * u * t * control.0 + t * t * to.0;
+                    let y = u * u * from.1 + 2.0 * u * t * control.1 + t * t * to.1;
+                    points.push(pt(x, y));
+                }
+                points
+            };
+            let mut outline = arc((0.08, 0.50), (0.50, 0.08), (0.92, 0.50));
+            outline.extend(arc((0.92, 0.50), (0.50, 0.92), (0.08, 0.50)).into_iter().skip(1));
+            painter.add(egui::Shape::line(outline, stroke));
+            painter.circle_stroke(pt(0.50, 0.50), r.width() * 0.16, stroke);
+            painter.circle_filled(pt(0.50, 0.50), r.width() * 0.055, color);
         }
     }
 }

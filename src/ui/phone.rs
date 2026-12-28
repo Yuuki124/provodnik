@@ -49,6 +49,7 @@ impl App {
 
     pub fn phone_view(&mut self, ui: &mut Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
+        self.phone.refresh_qr(&ctx);
         let snapshot = self.phone.snapshot();
         let mut close = false;
         let mut pick_for: Option<String> = None;
@@ -97,51 +98,89 @@ impl App {
                         );
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("1. Подключите телефон к той же сети Wi-Fi.")
-                                .size(11.5)
-                                .color(p.muted),
+                            RichText::new(
+                                "1. Компьютер и телефон могут находиться в любых сетях — достаточно интернета.",
+                            )
+                            .size(11.5)
+                            .color(p.muted),
                         );
                         ui.label(
-                            RichText::new("2. Отсканируйте QR-код в приложении «Проводник» для Android или введите адрес и код вручную:")
-                                .size(11.5)
-                                .color(p.muted),
+                            RichText::new(
+                                "2. Отсканируйте QR-код в приложении «Проводник» для Android или введите адрес, логин и пароль вручную:",
+                            )
+                            .size(11.5)
+                            .color(p.muted),
                         );
                         ui.add_space(4.0);
+                        let shown_url = snapshot
+                            .public_url
+                            .as_deref()
+                            .unwrap_or(&snapshot.local_url);
+                        ui.label(
+                            RichText::new(format!("Адрес: {shown_url}"))
+                                .size(12.5)
+                                .strong()
+                                .color(p.text),
+                        );
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(&self.phone.base_url)
-                                    .size(14.0)
-                                    .strong()
-                                    .color(p.text),
+                                RichText::new(format!("Логин: {}", snapshot.login))
+                                    .size(12.0)
+                                    .color(p.accent_text),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!("код: {}", self.phone.token))
+                                RichText::new(format!("Пароль: {}", snapshot.password))
                                     .size(12.0)
                                     .color(p.accent_text),
                             );
                         });
+                        ui.label(
+                            RichText::new(format!("Отпечаток сертификата: {}", snapshot.fingerprint))
+                                .size(10.0)
+                                .color(p.muted),
+                        );
+                        if snapshot.public_url.is_some() && !snapshot.local_url.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "В локальной сети: {}",
+                                    snapshot.local_url
+                                ))
+                                .size(10.5)
+                                .color(p.muted),
+                            );
+                        }
+                        if snapshot.upnp_ok {
+                            ui.label(
+                                RichText::new("Порт для подключения через интернет открыт автоматически (UPnP).")
+                                    .size(10.5)
+                                    .color(p.accent_text),
+                            );
+                        } else if let Some(err) = &snapshot.upnp_error {
+                            ui.label(
+                                RichText::new(err)
+                                    .size(10.5)
+                                    .color(p.danger),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("Определяется внешний адрес и проброс порта…")
+                                    .size(10.5)
+                                    .color(p.muted),
+                            );
+                        }
                         ui.add_space(4.0);
                         if ui
-                            .button(RichText::new("Скопировать ссылку").size(11.0))
+                            .button(RichText::new("Скопировать ссылку-приглашение").size(11.0))
                             .clicked()
                         {
                             copy_link = true;
                         }
-                        if self.phone.loopback_only {
-                            ui.label(
-                                RichText::new(
-                                    "Не удалось определить адрес в локальной сети — проверьте Wi-Fi.",
-                                )
-                                .size(11.0)
-                                .color(p.danger),
-                            );
-                        }
                         ui.label(
                             RichText::new(
-                                "Если телефон не подключается, разрешите доступ в брандмауэре Windows для частных сетей.",
+                                "Соединение защищено TLS с проверкой отпечатка сертификата; без логина и пароля телефона доступ закрыт. При подключении через интернет разрешите Проводнику входящие подключения в брандмауэре Windows.",
                             )
-                            .size(10.5)
+                            .size(10.0)
                             .color(p.muted),
                         );
                     });
@@ -158,7 +197,7 @@ impl App {
         if snapshot.devices.is_empty() {
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Телефон пока не подключался. Откройте приложение «Проводник» на телефоне и отсканируйте QR-код или введите код.")
+                RichText::new("Телефон пока не подключался. Откройте приложение «Проводник» на телефоне и отсканируйте QR-код или введите адрес, логин и пароль.")
                     .size(11.5)
                     .color(p.muted),
             );
@@ -345,7 +384,7 @@ impl App {
         }
 
         if copy_link {
-            ctx.copy_text(self.phone.url.clone());
+            ctx.copy_text(self.phone.link_url());
             self.toast("Ссылка скопирована");
         }
         if open_receive {

@@ -452,6 +452,7 @@ impl App {
                     self.dup.groups.clear();
                     self.dup.checked.clear();
                     self.dup.error = None;
+                    self.open_duplicates();
                 }
                 FolderPickerPurpose::StartFolder => {
                     self.start_folder = Some(chosen);

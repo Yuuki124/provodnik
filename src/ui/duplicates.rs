@@ -14,6 +14,7 @@ impl App {
     pub fn duplicates_view(&mut self, ui: &mut Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
         let mut start = false;
+        let mut pick_folder = false;
         let mut mark_copies = false;
         let mut request_delete = false;
         let mut cancel_scan = false;
@@ -75,6 +76,16 @@ impl App {
                 {
                     close_view = true;
                 }
+                if ui
+                    .add_enabled(
+                        !scanning,
+                        egui::Button::new(RichText::new("Выбрать папку").size(11.0))
+                            .frame(false),
+                    )
+                    .clicked()
+                {
+                    pick_folder = true;
+                }
             });
         });
         ui.add_space(4.0);
@@ -85,7 +96,7 @@ impl App {
                 "Дубликаты не найдены".to_string()
             } else {
                 format!(
-                    "Найдено групп: {groups_len} · лишних копий: {extra_files} · можно освободить {}",
+                    "Групп: {groups_len} · лишних копий: {extra_files} · можно освободить {}",
                     fs::format_size(extra_size)
                 )
             };
@@ -144,7 +155,7 @@ impl App {
                         } else {
                             (
                                 "Дубликаты не найдены".to_string(),
-                                "Укажите путь к папке в строке сверху и нажмите «Поиск»"
+                                "Выберите другую папку или нажмите «Сканировать заново»"
                                     .to_string(),
                             )
                         };
@@ -260,6 +271,9 @@ impl App {
 
         if cancel_scan {
             self.dup.cancel.store(true, Ordering::Relaxed);
+        }
+        if pick_folder {
+            self.open_folder_picker(self.dup.root.clone());
         }
         if close_view {
             self.close_duplicates_view();
